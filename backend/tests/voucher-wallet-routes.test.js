@@ -1,0 +1,421 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { registerVoucherWalletRoutes } = require('../aranestech/voucher-wallet-routes');
+
+function createMockDbStore() {
+  const store = new Map();
+  return {
+    loadJSON(key, fallback) {
+      if (!store.has(key)) return JSON.parse(JSON.stringify(fallback));
+      return JSON.parse(JSON.stringify(store.get(key)));
+    },
+    saveJSON(key, val) {
+      store.set(key, JSON.parse(JSON.stringify(val)));
+    },
+    async refreshKey() {},
+  };
+}
+
+function createMockApp() {
+  const routes = new Map();
+  const add = (method, path, handlers) => routes.set(`${method} ${path}`, handlers);
+  return {
+    get: (p, ...h) => add('GET', p, h),
+    post: (p, ...h) => add('POST', p, h),
+    async invoke(method, path, { body = {}, query = {}, params = {}, user = null, suki = null, admin = false } = {}) {
+      let matched = routes.get(`${method} ${path}`);
+      let extractedParams = { ...params };
+      if (!matched) {
+        for (const [k, handlers] of routes.entries()) {
+          const [m, pattern] = k.split(' ');
+          if (m !== method) continue;
+          const regexStr = '^' + pattern.replace(/:([^/]+)/g, '(?<$1>[^/]+)') + '$';
+          const rx = new RegExp(regexStr);
+          const match = rx.exec(path);
+          if (match) {
+            matched = handlers;
+            extractedParams = { ...match.groups, ...params };
+            break;
+          }
+        }
+      }
+      assert.ok(matched, `Route not found: ${method} ${path}`);
+      const req = {
+        method,
+        path,
+        body,
+        query,
+        params: extractedParams,
+        mobileUser: user,
+        sukiUser: suki,
+        isAdmin: admin,
+      };
+      let statusCode = 200;
+      let payload = null;
+      const res = {
+        status(code) {
+          statusCode = code;
+          return res;
+        },
+        json(obj) {
+          payload = obj;
+          return res;
+        },
+      };
+      for (const h of matched) {
+        let nextCalled = false;
+        await h(req, res, () => {
+          nextCalled = true;
+        });
+        if (!nextCalled) break;
+      }
+      return { status: statusCode, body: payload };
+    },
+  };
+}
+
+function setupHarness(overrides = {}) {
+  const dbStore = createMockDbStore();
+  const users = overrides.users || [
+    {
+      username: 'opA',
+      fullName: 'Operator Alpha',
+      email: 'a@example.com',
+      role: 'viewer',
+      produkto: 'vpn',
+      status: 'active',
+      voucherSystem: { enabled: true, frozen: false },
+    },
+    {
+      username: 'opB',
+      fullName: 'Operator Beta',
+      email: 'b@example.com',
+      role: 'viewer',
+      produkto: 'vpn',
+      status: 'active',
+      voucherSystem: { enabled: true, frozen: false },
+    },
+    {
+      username: 'admin1',
+      fullName: 'Super Admin',
+      email: 'admin@example.com',
+      role: 'super-admin',
+      status: 'active',
+    },
+    {
+      username: 'suki1',
+      fullName: 'Suki One',
+      email: 'suki1@example.com',
+      role: 'suki',
+      status: 'active',
+    },
+  ];
+  const routersByUser = overrides.routersByUser || {
+    opA: [{ id: 'r1', mikrotikName: 'MainA', status: 'provisioned', port: 18728 }],
+    opB: [{ id: 'r2', mikrotikName: 'MainB', status: 'provisioned', port: 18729 }],
+  };
+  const creditsByUser = overrides.creditsByUser || {
+    opA: { aktibo: true, kredito: 300, arawNatitira: 15, mungkahiPiso: 300 },
+    opB: { aktibo: true, kredito: 300, arawNatitira: 15, mungkahiPiso: 300 },
+  };
+
+  const app = createMockApp();
+  const hooks = registerVoucherWalletRoutes(app, {
+    dbStore,
+    loadUsers: () => users,
+    saveUsers: () => {},
+    isVpnUser: (u) => !!(u && u.produkto === 'vpn'),
+    vpnRoutersOf: (username) => routersByUser[username] || [],
+    vpnAktibo: (u) => !!(creditsByUser[u.username] && creditsByUser[u.username].aktibo),
+    vpnBuod: (username) => creditsByUser[username] || { aktibo: false, kredito: 0, arawNatitira: 0, mungkahiPiso: 300 },
+    gcMayAriNgRouter: (rk) => {
+      if (rk === 'routerA') return { username: 'opA', pangalan: 'MainA' };
+      if (rk === 'routerB') return { username: 'opB', pangalan: 'MainB' };
+      return null;
+    },
+    requireMobileOperator: (req, res, next) => {
+      if (!req.mobileUser) return res.status(401).json({ success: false });
+      next();
+    },
+    requireSuki: (req, res, next) => {
+      if (!req.sukiUser) return res.status(401).json({ success: false });
+      next();
+    },
+    requireSuperAdmin: (req, res, next) => {
+      if (!req.isAdmin) return res.status(403).json({ success: false });
+      next();
+    },
+  });
+
+  return { app, hooks, users, routersByUser, creditsByUser, dbStore };
+}
+
+test('single and batch minting generates AT-XXXX-XXXX codes with unambiguous alphabet and 0% fee', async () => {
+  const { app, users } = setupHarness();
+  const opA = users[0];
+
+  const single = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 20, note: 'Walk-in' },
+  });
+  assert.equal(single.status, 200);
+  assert.equal(single.body.data.quantity, 1);
+  assert.equal(single.body.data.amountPiso, 20);
+  assert.match(single.body.data.vouchers[0].code, /^AT-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/);
+
+  const batch = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 50, quantity: 10 },
+  });
+  assert.equal(batch.status, 200);
+  assert.equal(batch.body.data.quantity, 10);
+  assert.equal(batch.body.data.vouchers.length, 10);
+  const codes = new Set(batch.body.data.vouchers.map((v) => v.code));
+  assert.equal(codes.size, 10);
+  const expMs = Date.parse(batch.body.data.vouchers[0].expiresAt) - Date.now();
+  assert.ok(expMs > 29 * 86400000 && expMs < 31 * 86400000);
+});
+
+test('rejects invalid amountPiso, fractional amount, out-of-range quantity, and daily cap > 500', async () => {
+  const { app, users } = setupHarness();
+  const opA = users[0];
+
+  for (const body of [
+    { amountPiso: 4, quantity: 1 },
+    { amountPiso: 1001, quantity: 1 },
+    { amountPiso: 10.5, quantity: 1 },
+    { amountPiso: 20, quantity: 0 },
+    { amountPiso: 20, quantity: 101 },
+  ]) {
+    const res = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opA, body });
+    assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(body)}`);
+  }
+
+  for (let i = 0; i < 5; i += 1) {
+    const ok = await app.invoke('POST', '/api/voucher-app/vouchers', {
+      user: opA,
+      body: { amountPiso: 10, quantity: 100 },
+    });
+    assert.equal(ok.status, 200);
+  }
+  const overCap = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 10, quantity: 1 },
+  });
+  assert.equal(overCap.status, 429);
+});
+
+test('enforces enabled, frozen, provisioned-router (status !== pending), and vpnAktibo gates; super-admin bypasses all', async () => {
+  const { app, users, routersByUser, creditsByUser } = setupHarness();
+  const opA = users[0];
+  const admin = users[2];
+
+  // pending router only
+  routersByUser.opA = [{ id: 'rp', mikrotikName: 'Pending', status: 'pending', port: 18730 }];
+  let res = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opA, body: { amountPiso: 10 } });
+  assert.equal(res.status, 403);
+  let me = await app.invoke('GET', '/api/voucher-app/me', { user: opA });
+  assert.equal(me.body.data.eligibility.hasRouter, false);
+
+  // restore router, expire credits
+  routersByUser.opA = [{ id: 'r1', mikrotikName: 'MainA', status: 'provisioned', port: 18728 }];
+  creditsByUser.opA.aktibo = false;
+  res = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opA, body: { amountPiso: 10 } });
+  assert.equal(res.status, 403);
+  me = await app.invoke('GET', '/api/voucher-app/me', { user: opA });
+  assert.equal(me.body.data.credits.aktibo, false);
+  assert.equal(me.body.data.credits.topupUrl, 'https://remote.aranestech.com/vpn-dashboard.html');
+
+  // restore credits, disable approval
+  creditsByUser.opA.aktibo = true;
+  opA.voucherSystem.enabled = false;
+  res = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opA, body: { amountPiso: 10 } });
+  assert.equal(res.status, 403);
+
+  // enable + freeze
+  opA.voucherSystem.enabled = true;
+  opA.voucherSystem.frozen = true;
+  res = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opA, body: { amountPiso: 10 } });
+  assert.equal(res.status, 403);
+
+  // super-admin bypasses all gates
+  const adminRes = await app.invoke('POST', '/api/voucher-app/vouchers', { user: admin, body: { amountPiso: 10 } });
+  assert.equal(adminRes.status, 200);
+});
+
+test('normalizes messy voucher code input and rejects expired codes', async () => {
+  const { app, users, dbStore } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 50 },
+  });
+  const code = created.body.data.vouchers[0].code;
+
+  const redeem = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki,
+    body: { code: `  ${code.toLowerCase()}  ` },
+  });
+  assert.equal(redeem.status, 200);
+  assert.equal(redeem.body.data.addedSentimo, 5000);
+  assert.equal(redeem.body.data.ownerUsername, 'opA');
+
+  const created2 = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 20 },
+  });
+  const code2 = created2.body.data.vouchers[0].code;
+  const all = dbStore.loadJSON('vouchers', {});
+  all[code2].expiresAt = new Date(Date.now() - 60000).toISOString();
+  dbStore.saveJSON('vouchers', all);
+
+  const expiredRes = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki,
+    body: { code: code2 },
+  });
+  assert.equal(expiredRes.status, 400);
+});
+
+test('concurrent double-redeem allows exactly one winner and credits balance once', async () => {
+  const { app, users, hooks } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 100 },
+  });
+  const code = created.body.data.vouchers[0].code;
+
+  const [r1, r2] = await Promise.all([
+    app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code } }),
+    app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code } }),
+  ]);
+
+  const statuses = [r1.status, r2.status].sort();
+  assert.deepEqual(statuses, [200, 409]);
+  assert.equal(hooks.getOperatorBalance('suki1', 'opA'), 10000);
+});
+
+test('simultaneous redeem and void allows exactly one winner and never voids redeemed voucher', async () => {
+  const { app, users, hooks, dbStore } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 50 },
+  });
+  const voucher = created.body.data.vouchers[0];
+
+  const [redRes, voidRes] = await Promise.all([
+    app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: voucher.code } }),
+    app.invoke('POST', `/api/voucher-app/vouchers/${voucher.id}/void`, { user: opA }),
+  ]);
+
+  const stored = dbStore.loadJSON('vouchers', {})[voucher.code];
+  const bal = hooks.getOperatorBalance('suki1', 'opA');
+  assert.notEqual(redRes.status, voidRes.status);
+  if (stored.status === 'redeemed') {
+    assert.equal(bal, 5000);
+    assert.equal(voidRes.status, 409);
+  } else {
+    assert.equal(stored.status, 'voided');
+    assert.equal(bal, 0);
+    assert.equal(redRes.status, 409);
+  }
+});
+
+test('partial batch void on 10-voucher batch with 2 redeemed voids only 8', async () => {
+  const { app, users } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const batch = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 10, quantity: 10 },
+  });
+  const batchId = batch.body.data.batchId;
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: batch.body.data.vouchers[0].code } });
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: batch.body.data.vouchers[1].code } });
+
+  const voidBatch = await app.invoke('POST', `/api/voucher-app/batches/${batchId}/void`, { user: opA });
+  assert.equal(voidBatch.status, 200);
+  assert.equal(voidBatch.body.data.voidedCount, 8);
+  assert.equal(voidBatch.body.data.skippedRedeemedCount, 2);
+});
+
+test('frozen or expired operator still allows Suki redeem and debit of existing vouchers/balances', async () => {
+  const { app, users, creditsByUser, hooks } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 50 },
+  });
+  const code = created.body.data.vouchers[0].code;
+
+  opA.voucherSystem.frozen = true;
+  creditsByUser.opA.aktibo = false;
+
+  const redeem = await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code } });
+  assert.equal(redeem.status, 200);
+
+  const debit = await hooks.debitOperatorBalance('suki1', 'opA', {
+    id: 'spend-1',
+    sentimo: 2000,
+    piso: 20,
+    ref: 'spend-1',
+  });
+  assert.equal(debit.ok, true);
+  assert.equal(debit.sentimo, 3000);
+});
+
+test('operator voucher balance is strictly isolated across operators', async () => {
+  const { app, users, hooks } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 50 },
+  });
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: created.body.data.vouchers[0].code } });
+
+  const wrongOpDebit = await hooks.debitOperatorBalance('suki1', 'opB', {
+    id: 'cross-1',
+    sentimo: 1000,
+    piso: 10,
+    ref: 'cross-1',
+  });
+  assert.equal(wrongOpDebit.ok, false);
+  assert.equal(hooks.getOperatorBalance('suki1', 'opA'), 5000);
+  assert.equal(hooks.getOperatorBalance('suki1', 'opB'), 0);
+});
+
+test('sales summary reports issuedPiso, redeemedPiso, and spentPiso separately', async () => {
+  const { app, users, hooks } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 100 },
+  });
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: created.body.data.vouchers[0].code } });
+  await hooks.debitOperatorBalance('suki1', 'opA', { id: 'sp1', sentimo: 4000, piso: 40, ref: 'sp1' });
+
+  const summary = hooks.getOperatorSalesSummary('opA');
+  assert.equal(summary.issuedPiso, 100);
+  assert.equal(summary.redeemedPiso, 100);
+  assert.equal(summary.spentPiso, 40);
+  assert.equal(summary.issuedCount, 1);
+  assert.equal(summary.redeemedCount, 1);
+  assert.equal(summary.spentCount, 1);
+});
