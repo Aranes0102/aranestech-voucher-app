@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:image/image.dart' as img;
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 import '../voucher/domain/voucher_models.dart';
 import 'printer_models.dart';
@@ -253,58 +253,80 @@ class FunPrintBleDriver {
     if (deviceId.isEmpty) {
       throw StateError('Pumili muna ng Fun Print BLE printer sa Settings.');
     }
-    final device = BluetoothDevice.fromId(deviceId);
-    await device.connect(timeout: const Duration(seconds: 12), license: License.nonprofit);
+    await UniversalBle.connect(
+      deviceId,
+      timeout: const Duration(seconds: 12),
+    );
     try {
-      final services = await device.discoverServices();
-      BluetoothCharacteristic? writeChar;
+      final services = await UniversalBle.discoverServices(deviceId);
+      String? serviceUuid;
+      String? charUuid;
+      bool withoutResp = false;
+
       for (final svc in services) {
-        if (svc.uuid.toString().toLowerCase().contains('ae30')) {
+        if (svc.uuid.toLowerCase().contains('ae30')) {
           for (final ch in svc.characteristics) {
-            if (ch.uuid.toString().toLowerCase().contains('ae01')) {
-              writeChar = ch;
+            if (ch.uuid.toLowerCase().contains('ae01')) {
+              serviceUuid = svc.uuid;
+              charUuid = ch.uuid;
+              withoutResp = ch.properties.contains(
+                CharacteristicProperty.writeWithoutResponse,
+              );
               break;
             }
           }
         }
       }
-      if (writeChar == null) {
+      if (charUuid == null) {
         for (final svc in services) {
           for (final ch in svc.characteristics) {
-            if (ch.properties.writeWithoutResponse || ch.properties.write) {
-              writeChar = ch;
+            final canNoResp = ch.properties.contains(
+              CharacteristicProperty.writeWithoutResponse,
+            );
+            final canWrite = ch.properties.contains(
+              CharacteristicProperty.write,
+            );
+            if (canNoResp || canWrite) {
+              serviceUuid = svc.uuid;
+              charUuid = ch.uuid;
+              withoutResp = canNoResp;
               break;
             }
           }
-          if (writeChar != null) break;
+          if (charUuid != null) break;
         }
       }
-      if (writeChar == null) {
+      if (serviceUuid == null || charUuid == null) {
         throw StateError('Hindi mahanap ang writable BLE characteristic ng Fun Print.');
       }
 
       var chunkSize = 20;
       try {
-        final negotiated = await device.requestMtu(247);
+        final negotiated = await UniversalBle.requestMtu(deviceId, 247);
         chunkSize = (negotiated - 3).clamp(20, 180);
       } catch (_) {
-        chunkSize = (device.mtuNow - 3).clamp(20, 180);
+        chunkSize = 20;
       }
 
       for (final v in vouchers) {
         final bmp = renderVoucherBitmap384(v, shopName: shopName);
         final packets = encodePackets(bmp.monoBytes, bmp.heightPx, variant);
-        final withoutResp = writeChar.properties.writeWithoutResponse;
         for (final p in packets) {
           for (final chunk in chunkFrame(p, chunkSize)) {
-            await writeChar.write(chunk, withoutResponse: withoutResp);
+            await UniversalBle.write(
+              deviceId,
+              serviceUuid,
+              charUuid,
+              chunk,
+              withoutResponse: withoutResp,
+            );
           }
           await Future<void>.delayed(const Duration(milliseconds: 6));
         }
       }
     } finally {
       try {
-        await device.disconnect();
+        await UniversalBle.disconnect(deviceId);
       } catch (_) {
         // Ignore disconnect errors after printing.
       }

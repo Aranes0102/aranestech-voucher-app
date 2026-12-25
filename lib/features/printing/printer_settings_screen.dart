@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:shorebird_code_push/shorebird_code_push.dart';
+import 'package:universal_ble/universal_ble.dart';
 
 import '../../core/storage/printer_prefs.dart';
 import '../../main.dart';
@@ -26,10 +26,10 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   final _shopCtrl = TextEditingController();
   PrinterPrefsData _data = const PrinterPrefsData();
   List<BluetoothInfo> _pt210Devices = const [];
-  List<ScanResult> _bleResults = const [];
+  List<BleDevice> _bleResults = const [];
   String _shorebirdLabel = 'Checking...';
   bool _scanning = false;
-  StreamSubscription<List<ScanResult>>? _scanSub;
+  StreamSubscription<BleDevice>? _scanSub;
 
   @override
   void initState() {
@@ -40,7 +40,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   @override
   void dispose() {
     _scanSub?.cancel();
-    FlutterBluePlus.stopScan();
+    UniversalBle.stopScan().catchError((_) {});
     _shopCtrl.dispose();
     super.dispose();
   }
@@ -100,18 +100,21 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
       _scanning = true;
       _bleResults = const [];
     });
-    final found = <String, ScanResult>{};
+    final found = <String, BleDevice>{};
     await _scanSub?.cancel();
-    _scanSub = FlutterBluePlus.scanResults.listen((results) {
-      for (final r in results) {
-        if (r.device.platformName.isNotEmpty) {
-          found[r.device.remoteId.str] = r;
-        }
+    _scanSub = UniversalBle.scanStream.listen((device) {
+      final name = device.name ?? '';
+      if (name.isNotEmpty) {
+        found[device.deviceId] = device;
+        if (mounted) setState(() => _bleResults = found.values.toList());
       }
-      if (mounted) setState(() => _bleResults = found.values.toList());
     });
     try {
-      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 6));
+      final state = await UniversalBle.getBluetoothAvailabilityState();
+      if (state != AvailabilityState.poweredOn) {
+        throw StateError('I-on muna ang Bluetooth ng phone.');
+      }
+      await UniversalBle.startScan();
       await Future<void>.delayed(const Duration(seconds: 6));
     } catch (e) {
       if (mounted) {
@@ -121,7 +124,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
       }
     } finally {
       try {
-        await FlutterBluePlus.stopScan();
+        await UniversalBle.stopScan();
       } catch (_) {}
       await _scanSub?.cancel();
       _scanSub = null;
@@ -306,15 +309,15 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                       ),
                     ],
                   ),
-                  for (final r in _bleResults)
+                  for (final d in _bleResults)
                     ListTile(
                       dense: true,
-                      title: Text(r.device.platformName),
-                      subtitle: Text(r.device.remoteId.str),
+                      title: Text(d.name ?? d.deviceId),
+                      subtitle: Text(d.deviceId),
                       onTap: () => _save(
                         _data.copyWith(
-                          funPrintId: r.device.remoteId.str,
-                          funPrintName: r.device.platformName,
+                          funPrintId: d.deviceId,
+                          funPrintName: d.name ?? d.deviceId,
                         ),
                       ),
                     ),

@@ -48,11 +48,11 @@ dependencies:
   shorebird_code_push: ^2.0.7
   print_bluetooth_thermal: ^1.2.5
   esc_pos_utils_plus: ^2.0.4
-  flutter_blue_plus: ^2.3.17
   image: ^4.14.0
   pdf: ^3.14.0
   printing: ^6.0.0
   permission_handler: ^13.1.1
+  universal_ble: ^3.5.1
 
 dev_dependencies:
   flutter_test:
