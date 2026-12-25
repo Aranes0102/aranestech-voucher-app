@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/config/app_config.dart';
 import 'core/network/api_client.dart';
@@ -7,6 +7,9 @@ import 'core/router/app_router.dart';
 import 'core/storage/printer_prefs.dart';
 import 'core/storage/token_storage.dart';
 import 'core/theme/app_theme.dart';
+import 'features/auth/presentation/auth_controller.dart';
+import 'features/printing/printer_service.dart';
+import 'features/voucher/presentation/voucher_receipt_sheet.dart';
 
 final tokenStorageProvider = Provider<TokenStorage>((ref) {
   return SecureTokenStorage();
@@ -38,14 +41,40 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ProviderScope(child: AranesTechVoucherApp()));
+  runApp(
+    ProviderScope(
+      overrides: [
+        voucherPrintCallbackProvider.overrideWith(
+          (ref) => (ctx, vouchers) =>
+              ref.read(printerServiceProvider).showPrintPicker(ctx, vouchers),
+        ),
+      ],
+      child: const AranesTechVoucherApp(),
+    ),
+  );
 }
 
-class AranesTechVoucherApp extends ConsumerWidget {
+class AranesTechVoucherApp extends ConsumerStatefulWidget {
   const AranesTechVoucherApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AranesTechVoucherApp> createState() =>
+      _AranesTechVoucherAppState();
+}
+
+class _AranesTechVoucherAppState extends ConsumerState<AranesTechVoucherApp> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(authControllerProvider.notifier).restoreSession();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
     return MaterialApp.router(
       title: 'AranesTech Voucher',
