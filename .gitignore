@@ -1,0 +1,21 @@
+# Local workspace / secrets
+.superpowers/
+.env
+.env.*
+android/key.properties
+*.jks
+*.keystore
+
+# Node
+node_modules/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+*.iml
+.idea/
+.vscode/
