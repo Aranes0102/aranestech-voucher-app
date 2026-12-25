@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/storage/token_storage.dart';
 import '../../../main.dart';
+import '../../history/presentation/history_controller.dart';
+import '../../voucher/presentation/voucher_controller.dart';
 import '../data/auth_repository.dart';
 import '../domain/operator_session.dart';
 
@@ -99,12 +101,18 @@ class AuthController extends Notifier<AuthState> {
       final session = await ref.read(authRepositoryProvider).fetchMe();
       state = AuthState(initialized: true, session: session);
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: _cleanError(e));
+      final msg = _cleanError(e);
+      final isDisabled = msg.toLowerCase().contains('disable');
+      state = isDisabled
+          ? AuthState(initialized: true, errorMessage: msg)
+          : state.copyWith(isLoading: false, errorMessage: msg);
     }
   }
 
   Future<void> signOut() async {
     await ref.read(authRepositoryProvider).signOut();
+    ref.invalidate(historyControllerProvider);
+    ref.invalidate(voucherControllerProvider);
     state = const AuthState(initialized: true);
   }
 

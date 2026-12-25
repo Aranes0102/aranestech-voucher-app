@@ -32,7 +32,9 @@ class ApiClient {
           handler.next(options);
         },
         onError: (err, handler) async {
-          if (err.response?.statusCode == 401) {
+          final isAuthLogin =
+              err.requestOptions.path.contains('/api/mobile/auth/google');
+          if (err.response?.statusCode == 401 && !isAuthLogin) {
             await _tokenStorage.clear();
             _onUnauthorized?.call();
           }

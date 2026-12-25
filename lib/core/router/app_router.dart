@@ -9,13 +9,30 @@ import '../../features/history/presentation/history_screen.dart';
 import '../../features/printing/printer_settings_screen.dart';
 import '../../features/voucher/presentation/home_create_screen.dart';
 
+class _RouterRefreshNotifier extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final auth = ref.watch(authControllerProvider);
-  return GoRouter(
+  final refresh = _RouterRefreshNotifier();
+  String? lastKey;
+
+  ref.listen<AuthState>(authControllerProvider, (_, next) {
+    final nextKey = next.session == null
+        ? 'logged_out'
+        : '${next.session!.user.username}|${next.session!.status.name}';
+    if (nextKey != lastKey) {
+      lastKey = nextKey;
+      refresh.ping();
+    }
+  });
+
+  final router = GoRouter(
     initialLocation: '/login',
+    refreshListenable: refresh,
     redirect: (context, state) {
       final path = state.matchedLocation;
-      final session = auth.session;
+      final session = ref.read(authControllerProvider).session;
       if (session == null) {
         return path == '/login' ? null : '/login';
       }
@@ -58,6 +75,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+
+  ref.onDispose(() {
+    refresh.dispose();
+    router.dispose();
+  });
+  return router;
 });
 
 class _AppShell extends StatelessWidget {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +29,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   List<ScanResult> _bleResults = const [];
   String _shorebirdLabel = 'Checking...';
   bool _scanning = false;
+  StreamSubscription<List<ScanResult>>? _scanSub;
 
   @override
   void initState() {
@@ -36,13 +39,14 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
 
   @override
   void dispose() {
+    _scanSub?.cancel();
+    FlutterBluePlus.stopScan();
     _shopCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     final loaded = await ref.read(printerPrefsProvider).load();
-    _shopCtrl.text = loaded.shopName;
     String patchLabel = 'Baseline (no OTA patch)';
     try {
       final patch = await ShorebirdUpdater().readCurrentPatch();
@@ -51,35 +55,54 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
       patchLabel = 'Local / debug build';
     }
     if (!mounted) return;
+    _shopCtrl.text = loaded.shopName;
     setState(() {
       _data = loaded;
       _shorebirdLabel = patchLabel;
     });
   }
 
-  Future<void> _requestBtPermissions() async {
-    await [
+  Future<bool> _requestBtPermissions() async {
+    final statuses = await [
       Permission.bluetoothScan,
       Permission.bluetoothConnect,
-      Permission.locationWhenInUse,
     ].request();
+    return statuses.values.every((s) => s.isGranted || s.isLimited);
   }
 
   Future<void> _scanPt210() async {
-    await _requestBtPermissions();
+    final ok = await _requestBtPermissions();
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Kailangan ng Bluetooth permission.')),
+        );
+      }
+      return;
+    }
     final list = await PrintBluetoothThermal.pairedBluetooths;
     if (!mounted) return;
     setState(() => _pt210Devices = list);
   }
 
   Future<void> _scanFunPrintBle() async {
-    await _requestBtPermissions();
+    final ok = await _requestBtPermissions();
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Kailangan ng Bluetooth permission.')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _scanning = true;
       _bleResults = const [];
     });
     final found = <String, ScanResult>{};
-    final sub = FlutterBluePlus.scanResults.listen((results) {
+    await _scanSub?.cancel();
+    _scanSub = FlutterBluePlus.scanResults.listen((results) {
       for (final r in results) {
         if (r.device.platformName.isNotEmpty) {
           found[r.device.remoteId.str] = r;
@@ -87,10 +110,23 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
       }
       if (mounted) setState(() => _bleResults = found.values.toList());
     });
-    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 6));
-    await Future<void>.delayed(const Duration(seconds: 6));
-    await sub.cancel();
-    if (mounted) setState(() => _scanning = false);
+    try {
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 6));
+      await Future<void>.delayed(const Duration(seconds: 6));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('BLE scan error: $e')),
+        );
+      }
+    } finally {
+      try {
+        await FlutterBluePlus.stopScan();
+      } catch (_) {}
+      await _scanSub?.cancel();
+      _scanSub = null;
+      if (mounted) setState(() => _scanning = false);
+    }
   }
 
   Future<void> _save(PrinterPrefsData next) async {
@@ -233,6 +269,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
+                    key: ValueKey(_data.funPrintVariant),
                     initialValue: _data.funPrintVariant,
                     decoration: const InputDecoration(
                       labelText: 'BLE Protocol Variant',

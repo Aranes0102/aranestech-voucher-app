@@ -66,21 +66,37 @@ class HttpVoucherRepository implements VoucherRepository {
     String? batchId,
   }) async {
     try {
-      final res = await _apiClient.dio.get<Map<String, dynamic>>(
-        '/api/voucher-app/vouchers',
-        queryParameters: {
-          'status': status,
-          if (batchId != null && batchId.isNotEmpty) 'batchId': batchId,
-          'limit': 200,
-        },
-      );
-      final data =
-          (res.data?['data'] as Map?)?.cast<String, dynamic>() ?? const {};
-      final list = (data['vouchers'] as List?) ?? const [];
-      return list
-          .whereType<Map>()
-          .map((m) => VoucherItem.fromJson(m.cast<String, dynamic>()))
-          .toList();
+      final collected = <VoucherItem>[];
+      var offset = 0;
+      const pageSize = 200;
+      while (true) {
+        final res = await _apiClient.dio.get<Map<String, dynamic>>(
+          '/api/voucher-app/vouchers',
+          queryParameters: {
+            'status': status,
+            if (batchId != null && batchId.isNotEmpty) 'batchId': batchId,
+            'limit': pageSize,
+            'offset': offset,
+          },
+        );
+        final data =
+            (res.data?['data'] as Map?)?.cast<String, dynamic>() ?? const {};
+        final list = (data['vouchers'] as List?) ?? const [];
+        final page = list
+            .whereType<Map>()
+            .map((m) => VoucherItem.fromJson(m.cast<String, dynamic>()))
+            .toList();
+        collected.addAll(page);
+        final total = (data['total'] as num?)?.toInt() ?? collected.length;
+        if (batchId == null ||
+            batchId.isEmpty ||
+            page.isEmpty ||
+            collected.length >= total) {
+          break;
+        }
+        offset += page.length;
+      }
+      return collected;
     } on DioException catch (e) {
       throw StateError(_errMsg(e, 'Hindi ma-load ang vouchers.'));
     }

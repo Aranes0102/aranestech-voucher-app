@@ -234,6 +234,16 @@ class FunPrintBleDriver {
     return packets;
   }
 
+  static List<Uint8List> chunkFrame(Uint8List frame, int maxChunkSize) {
+    final safeChunk = maxChunkSize < 1 ? 20 : maxChunkSize;
+    final out = <Uint8List>[];
+    for (var offset = 0; offset < frame.length; offset += safeChunk) {
+      final end = (offset + safeChunk).clamp(0, frame.length);
+      out.add(Uint8List.sublistView(frame, offset, end));
+    }
+    return out;
+  }
+
   Future<void> printVouchers(
     List<VoucherItem> vouchers, {
     required String deviceId,
@@ -273,17 +283,31 @@ class FunPrintBleDriver {
         throw StateError('Hindi mahanap ang writable BLE characteristic ng Fun Print.');
       }
 
+      var chunkSize = 20;
+      try {
+        final negotiated = await device.requestMtu(247);
+        chunkSize = (negotiated - 3).clamp(20, 180);
+      } catch (_) {
+        chunkSize = (device.mtuNow - 3).clamp(20, 180);
+      }
+
       for (final v in vouchers) {
         final bmp = renderVoucherBitmap384(v, shopName: shopName);
         final packets = encodePackets(bmp.monoBytes, bmp.heightPx, variant);
         final withoutResp = writeChar.properties.writeWithoutResponse;
         for (final p in packets) {
-          await writeChar.write(p, withoutResponse: withoutResp);
+          for (final chunk in chunkFrame(p, chunkSize)) {
+            await writeChar.write(chunk, withoutResponse: withoutResp);
+          }
           await Future<void>.delayed(const Duration(milliseconds: 6));
         }
       }
     } finally {
-      await device.disconnect();
+      try {
+        await device.disconnect();
+      } catch (_) {
+        // Ignore disconnect errors after printing.
+      }
     }
   }
 }

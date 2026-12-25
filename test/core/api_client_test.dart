@@ -90,4 +90,31 @@ void main() {
     expect(storage.value, isNull);
     expect(unauthorizedCalls, 1);
   });
+
+  test('does not clear token or trigger onUnauthorized on login 401', () async {
+    final storage = _FakeTokenStorage()..value = 'existing-tok';
+    var unauthorizedCalls = 0;
+    final adapter = _FakeAdapter(
+      (_) => ResponseBody.fromString(
+        jsonEncode({'success': false, 'error': 'Invalid token'}),
+        401,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        },
+      ),
+    );
+    final client = ApiClient(
+      baseUrl: 'https://remote.aranestech.com',
+      tokenStorage: storage,
+      adapter: adapter,
+      onUnauthorized: () => unauthorizedCalls += 1,
+    );
+
+    await expectLater(
+      client.dio.post('/api/mobile/auth/google', data: {'idToken': 'bad'}),
+      throwsA(isA<DioException>()),
+    );
+    expect(storage.value, 'existing-tok');
+    expect(unauthorizedCalls, 0);
+  });
 }

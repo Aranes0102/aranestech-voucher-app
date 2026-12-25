@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:aranestech_voucher/features/printing/funprint_ble_driver.dart';
 import 'package:aranestech_voucher/features/printing/printer_models.dart';
 import 'package:aranestech_voucher/features/voucher/domain/voucher_models.dart';
@@ -60,5 +62,13 @@ void main() {
     expect(packets, isNotEmpty);
     expect(packets.first[0], 0x22);
     expect(packets.first[1], 0x21);
+  });
+
+  test('chunkFrame splits 56-byte frame into <=20-byte chunks preserving all bytes', () {
+    final frame = Uint8List.fromList(List.generate(56, (i) => i));
+    final chunks = FunPrintBleDriver.chunkFrame(frame, 20);
+    expect(chunks.length, 3);
+    expect(chunks.every((c) => c.length <= 20), isTrue);
+    expect(chunks.expand((c) => c).toList(), frame.toList());
   });
 }

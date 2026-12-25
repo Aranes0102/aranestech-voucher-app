@@ -7,6 +7,7 @@ const BATCHES_KEY = 'voucher-batches';
 const VOUCHERS_KEY = 'vouchers';
 const OP_WALLETS_KEY = 'suki-op-wallets';
 const OP_WALLET_TXNS_KEY = 'suki-op-wallet-txns';
+const OP_STATS_KEY = 'voucher-op-stats';
 const OP_TXN_MAX = 500;
 const TOPUP_URL = 'https://remote.aranestech.com/vpn-dashboard.html';
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -39,8 +40,14 @@ function generateVoucherCode(existing) {
   throw new Error('Failed to generate unique voucher code.');
 }
 
-function isSameUtcDay(isoA, isoB) {
-  return String(isoA || '').slice(0, 10) === String(isoB || '').slice(0, 10);
+function toManilaDayKey(iso) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+}
+
+function isSameManilaDay(isoA, isoB) {
+  return toManilaDayKey(isoA) === toManilaDayKey(isoB);
 }
 
 function isExpiredVoucher(v, nowMs = Date.now()) {
@@ -215,6 +222,25 @@ function registerVoucherWalletRoutes(app, deps) {
       wallets[sukiUsername][ownerUsername] = { sentimo: nextBal, binago: nowIso };
       dbStore.saveJSON(OP_WALLET_TXNS_KEY, txnsMap);
       dbStore.saveJSON(OP_WALLETS_KEY, wallets);
+
+      // Update cumulative per-operator spend counters so totals never truncate past OP_TXN_MAX.
+      if ((entry.uri === 'bili' || entry.uri === 'bayad') && entry.sentimo < 0) {
+        const statsMap = dbStore.loadJSON(OP_STATS_KEY, {}) || {};
+        const curSt = statsMap[ownerUsername] || { spentSentimo: 0, spentCount: 0 };
+        statsMap[ownerUsername] = {
+          spentSentimo: Math.max(0, Number(curSt.spentSentimo || 0)) + Math.abs(entry.sentimo),
+          spentCount: Math.max(0, Number(curSt.spentCount || 0)) + 1,
+        };
+        dbStore.saveJSON(OP_STATS_KEY, statsMap);
+      } else if (entry.uri === 'bawi' && entry.sentimo > 0) {
+        const statsMap = dbStore.loadJSON(OP_STATS_KEY, {}) || {};
+        const curSt = statsMap[ownerUsername] || { spentSentimo: 0, spentCount: 0 };
+        statsMap[ownerUsername] = {
+          spentSentimo: Math.max(0, Number(curSt.spentSentimo || 0) - Math.abs(entry.sentimo)),
+          spentCount: Math.max(0, Number(curSt.spentCount || 0) - 1),
+        };
+        dbStore.saveJSON(OP_STATS_KEY, statsMap);
+      }
       return { ok: true, error: '', sentimo: nextBal };
     });
   }
@@ -239,7 +265,7 @@ function registerVoucherWalletRoutes(app, deps) {
 
   function getOperatorSalesSummary(ownerUsername) {
     const vouchersMap = dbStore.loadJSON(VOUCHERS_KEY, {}) || {};
-    const txnsMap = dbStore.loadJSON(OP_WALLET_TXNS_KEY, {}) || {};
+    const statsMap = dbStore.loadJSON(OP_STATS_KEY, {}) || {};
     const todayIso = new Date().toISOString();
 
     let issuedPiso = 0;
@@ -254,7 +280,7 @@ function registerVoucherWalletRoutes(app, deps) {
       if (v.status !== 'voided') {
         issuedPiso += Number(v.amountPiso || 0);
         issuedCount += 1;
-        if (isSameUtcDay(v.createdAt, todayIso)) {
+        if (isSameManilaDay(v.createdAt, todayIso)) {
           todayIssuedPiso += Number(v.amountPiso || 0);
           todayIssuedCount += 1;
         }
@@ -267,18 +293,27 @@ function registerVoucherWalletRoutes(app, deps) {
 
     let spentSentimo = 0;
     let spentCount = 0;
-    for (const list of Object.values(txnsMap)) {
-      if (!Array.isArray(list)) continue;
-      for (const e of list) {
-        if (!e || e.ownerUsername !== ownerUsername) continue;
-        if ((e.uri === 'bili' || e.uri === 'bayad') && Number(e.sentimo) < 0) {
-          spentSentimo += Math.abs(Number(e.sentimo));
-          spentCount += 1;
-        } else if (e.uri === 'bawi' && Number(e.sentimo) > 0) {
-          spentSentimo = Math.max(0, spentSentimo - Math.abs(Number(e.sentimo)));
-          spentCount = Math.max(0, spentCount - 1);
+    if (statsMap[ownerUsername]) {
+      spentSentimo = Math.max(0, Math.round(Number(statsMap[ownerUsername].spentSentimo) || 0));
+      spentCount = Math.max(0, Math.round(Number(statsMap[ownerUsername].spentCount) || 0));
+    } else {
+      // Fallback signed sum (clamp once at end to avoid newest-first refund inflation).
+      const txnsMap = dbStore.loadJSON(OP_WALLET_TXNS_KEY, {}) || {};
+      for (const list of Object.values(txnsMap)) {
+        if (!Array.isArray(list)) continue;
+        for (const e of list) {
+          if (!e || e.ownerUsername !== ownerUsername) continue;
+          if ((e.uri === 'bili' || e.uri === 'bayad') && Number(e.sentimo) < 0) {
+            spentSentimo += Math.abs(Number(e.sentimo));
+            spentCount += 1;
+          } else if (e.uri === 'bawi' && Number(e.sentimo) > 0) {
+            spentSentimo -= Math.abs(Number(e.sentimo));
+            spentCount -= 1;
+          }
         }
       }
+      spentSentimo = Math.max(0, spentSentimo);
+      spentCount = Math.max(0, spentCount);
     }
 
     return {
@@ -382,6 +417,18 @@ function registerVoucherWalletRoutes(app, deps) {
     }
 
     const result = await withVoucherLock(async () => {
+      const freshUser = loadUsers().find((x) => x && x.username === user.username) || user;
+      const freshElig = evaluateEligibility(freshUser);
+      if (freshUser.status === 'disabled' || !freshElig.canMint) {
+        return {
+          status: 403,
+          body: {
+            success: false,
+            error: 'Nagbago ang status ng account mo. I-refresh ang app.',
+            data: { lockReason: freshUser.status === 'disabled' ? 'disabled' : freshElig.lockReason, topupUrl: TOPUP_URL },
+          },
+        };
+      }
       await dbStore.refreshKey(VOUCHERS_KEY);
       await dbStore.refreshKey(BATCHES_KEY);
       const vouchersMap = dbStore.loadJSON(VOUCHERS_KEY, {}) || {};
@@ -392,11 +439,11 @@ function registerVoucherWalletRoutes(app, deps) {
 
       let todayCount = 0;
       for (const v of Object.values(vouchersMap)) {
-        if (v && v.ownerUsername === user.username && isSameUtcDay(v.createdAt, nowIso)) {
+        if (v && v.ownerUsername === freshUser.username && isSameManilaDay(v.createdAt, nowIso)) {
           todayCount += 1;
         }
       }
-      if (user.role !== 'super-admin' && todayCount + quantity > cfg.maxDailyVouchers) {
+      if (freshUser.role !== 'super-admin' && todayCount + quantity > cfg.maxDailyVouchers) {
         return {
           status: 429,
           body: {
@@ -628,23 +675,35 @@ function registerVoucherWalletRoutes(app, deps) {
       }
 
       const addedSentimo = Math.round(Number(voucher.amountPiso) * 100);
+      const prevStatus = voucher.status;
       voucher.status = 'redeemed';
       voucher.redeemedBy = suki.username;
       voucher.redeemedAt = new Date().toISOString();
       vouchersMap[code] = voucher;
       dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
 
-      const credit = await mutateOpWallet(suki.username, voucher.ownerUsername, {
-        id: 'voucher:' + voucher.id + ':redeem',
-        uri: 'redeem',
-        sentimo: addedSentimo,
-        piso: voucher.amountPiso,
-        ref: voucher.code,
-        note: 'Voucher redeem',
-      });
+      let credit;
+      try {
+        credit = await mutateOpWallet(suki.username, voucher.ownerUsername, {
+          id: 'voucher:' + voucher.id + ':redeem',
+          uri: 'redeem',
+          sentimo: addedSentimo,
+          piso: voucher.amountPiso,
+          ref: voucher.code,
+          note: 'Voucher redeem',
+        });
+      } catch (e) {
+        credit = { ok: false, error: (e && e.message) || 'Hindi naidagdag ang balanse.' };
+      }
 
-      if (!credit.ok) {
-        return { status: 500, body: { success: false, error: credit.error || 'Hindi naidagdag ang balanse.' } };
+      if (!credit || !credit.ok) {
+        // Revert voucher back to active so Suki never loses a paid voucher on wallet write failure.
+        voucher.status = prevStatus;
+        voucher.redeemedBy = null;
+        voucher.redeemedAt = null;
+        vouchersMap[code] = voucher;
+        dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+        return { status: 500, body: { success: false, error: (credit && credit.error) || 'Hindi naidagdag ang balanse.' } };
       }
 
       return {
@@ -697,12 +756,28 @@ function registerVoucherWalletRoutes(app, deps) {
   app.post('/api/admin/voucher-system/config', requireSuperAdmin, (req, res) => {
     const b = req.body || {};
     const cur = loadConfig();
+    const parseIntField = (name, min, max, fallback) => {
+      if (b[name] === undefined) return { ok: true, value: fallback };
+      const num = Number(b[name]);
+      if (!Number.isInteger(num) || num < min || num > max) {
+        return { ok: false, error: `${name} must be an integer between ${min} and ${max}.` };
+      }
+      return { ok: true, value: num };
+    };
+    const rMin = parseIntField('minPiso', 1, 100000, cur.minPiso);
+    const rMax = parseIntField('maxPiso', 1, 100000, cur.maxPiso);
+    const rBatch = parseIntField('maxBatchSize', 1, 500, cur.maxBatchSize);
+    const rDaily = parseIntField('maxDailyVouchers', 1, 100000, cur.maxDailyVouchers);
+    const rExp = parseIntField('expiryDays', 1, 365, cur.expiryDays);
+    for (const r of [rMin, rMax, rBatch, rDaily, rExp]) {
+      if (!r.ok) return res.status(400).json({ success: false, error: r.error });
+    }
     const next = {
-      minPiso: b.minPiso !== undefined ? Math.max(1, Math.round(Number(b.minPiso))) : cur.minPiso,
-      maxPiso: b.maxPiso !== undefined ? Math.max(1, Math.round(Number(b.maxPiso))) : cur.maxPiso,
-      maxBatchSize: b.maxBatchSize !== undefined ? Math.min(500, Math.max(1, Math.round(Number(b.maxBatchSize)))) : cur.maxBatchSize,
-      maxDailyVouchers: b.maxDailyVouchers !== undefined ? Math.max(1, Math.round(Number(b.maxDailyVouchers))) : cur.maxDailyVouchers,
-      expiryDays: b.expiryDays !== undefined ? Math.min(365, Math.max(1, Math.round(Number(b.expiryDays)))) : cur.expiryDays,
+      minPiso: rMin.value,
+      maxPiso: rMax.value,
+      maxBatchSize: rBatch.value,
+      maxDailyVouchers: rDaily.value,
+      expiryDays: rExp.value,
       apkDownloadUrl: b.apkDownloadUrl !== undefined ? sanitizeUrl(b.apkDownloadUrl, cur.apkDownloadUrl) : cur.apkDownloadUrl,
       apkVersion: b.apkVersion !== undefined ? String(b.apkVersion || '').trim().slice(0, 32) || cur.apkVersion : cur.apkVersion,
       printerShopUrl: b.printerShopUrl !== undefined ? sanitizeUrl(b.printerShopUrl, cur.printerShopUrl) : cur.printerShopUrl,

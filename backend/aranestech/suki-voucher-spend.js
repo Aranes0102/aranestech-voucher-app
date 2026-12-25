@@ -31,8 +31,6 @@ async function executeVoucherHotspotSpend({
   refundOperatorBalance,
   applyHotspot,
   checkGranted,
-  // Explicitly accepted only so tests can verify it is never called.
-  recordGcashSale: _ignored,
 }) {
   const sentimo = Math.round(Number(amount) * 100);
   const debit = await debitOperatorBalance(sukiUsername, ownerUsername, {
@@ -46,6 +44,10 @@ async function executeVoucherHotspotSpend({
   });
   if (!debit || !debit.ok) {
     return { ok: false, source: 'voucher', error: (debit && debit.error) || 'Kulang ang Voucher Balance.' };
+  }
+  // Fail closed on duplicate debit IDs so retries after refund never grant free WiFi.
+  if (debit.ulit) {
+    return { ok: false, source: 'voucher', error: 'Naproseso na ang request na ito. Subukan ulit.' };
   }
 
   const rec = {
@@ -71,7 +73,12 @@ async function executeVoucherHotspotSpend({
   }
 
   if (!g || !g.ok) {
-    const tingin = await checkGranted(routerKey, mac, ref);
+    let tingin;
+    try {
+      tingin = await checkGranted(routerKey, mac, ref);
+    } catch (_e) {
+      tingin = { ok: false, naipatong: false };
+    }
     if (tingin && (tingin.naipatong || !tingin.ok)) {
       return {
         ok: true,
@@ -133,8 +140,16 @@ async function executeVoucherLoanPayment({
   if (!debit || !debit.ok) {
     return { ok: false, source: 'voucher', error: (debit && debit.error) || 'Kulang ang Voucher Balance.' };
   }
+  if (debit.ulit) {
+    return { ok: false, source: 'voucher', error: 'Naproseso na ang bayad na ito. Subukan ulit.' };
+  }
 
-  const paid = await payLoan(sukiUsername, loanId, 'voucher', { skipGcashLedger: true });
+  let paid;
+  try {
+    paid = await payLoan(sukiUsername, loanId, 'voucher', { skipGcashLedger: true });
+  } catch (e) {
+    paid = { ok: false, error: (e && e.message) || 'Nabigo ang pagbayad.' };
+  }
   if (!paid || !paid.ok) {
     const bawi = await refundOperatorBalance(sukiUsername, ownerUsername, {
       id: kaltasId + ':bawi',

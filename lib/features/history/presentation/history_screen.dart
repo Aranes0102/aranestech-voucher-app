@@ -106,7 +106,23 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             ],
           ),
         ),
-        body: TabBarView(
+        body: Column(
+          children: [
+            if (st.errorMessage != null && st.errorMessage!.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                color: const Color(0xFFFEF2F2),
+                child: Text(
+                  st.errorMessage!,
+                  style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5),
+                ),
+              ),
+            Expanded(
+              child: TabBarView(
           children: [
             // --- Batches tab ---
             RefreshIndicator(
@@ -139,15 +155,30 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             ),
                             isThreeLine: true,
                             onTap: () async {
-                              final list = await ref
-                                  .read(historyControllerProvider.notifier)
-                                  .loadBatchVouchers(b.batchId);
-                              if (context.mounted) {
-                                await VoucherReceiptSheet.show(
-                                  context,
-                                  list,
-                                  title: b.batchId,
-                                );
+                              try {
+                                final list = await ref
+                                    .read(historyControllerProvider.notifier)
+                                    .loadBatchVouchers(b.batchId);
+                                if (context.mounted) {
+                                  await VoucherReceiptSheet.show(
+                                    context,
+                                    list,
+                                    title: b.batchId,
+                                  );
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        e.toString().replaceFirst(
+                                          'Bad state: ',
+                                          '',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
                               }
                             },
                             trailing: b.activeCount > 0
@@ -254,6 +285,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   ),
                 ),
               ],
+            ),
+          ],
+        ),
             ),
           ],
         ),
