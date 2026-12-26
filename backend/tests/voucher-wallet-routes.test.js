@@ -149,6 +149,7 @@ function setupHarness(overrides = {}) {
       next();
     },
     resolvePortalOwner: (key) => (key === 'portalA' ? { username: 'opA', pangalan: 'MainA' } : null),
+    resolvePortalRouter: (key) => (key === 'portalA' ? { routerKey: 'rA', routerLabel: 'MainA' } : null),
   });
 
   return { app, hooks, users, routersByUser, creditsByUser, dbStore };
@@ -609,4 +610,25 @@ test('getTotalVoucherBalance, getMaxVoucherBucket, findSpendableVoucherOwner, an
   const txns = hooks.getVoucherTxns('suki1');
   assert.equal(txns.length, 3);
   assert.equal(txns[0].uri, 'redeem');
+});
+
+test('redeem records redeemedRouterKey and redeemedRouterName when portal key is provided', async () => {
+  const { app, users, dbStore } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 30 },
+  });
+  const code = created.body.data.vouchers[0].code;
+
+  const redeem = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki,
+    body: { code, key: 'portalA' },
+  });
+  assert.equal(redeem.status, 200);
+  const stored = dbStore.loadJSON('vouchers', {})[code];
+  assert.equal(stored.redeemedRouterKey, 'rA');
+  assert.equal(stored.redeemedRouterName, 'MainA');
 });

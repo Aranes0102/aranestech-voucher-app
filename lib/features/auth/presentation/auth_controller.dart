@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/storage/token_storage.dart';
 import '../../../main.dart';
 import '../../history/presentation/history_controller.dart';
+import '../../sales/presentation/sales_controller.dart';
 import '../../voucher/presentation/voucher_controller.dart';
 import '../data/auth_repository.dart';
 import '../domain/operator_session.dart';
@@ -155,6 +156,7 @@ class AuthController extends Notifier<AuthState> {
     await ref.read(authRepositoryProvider).signOut();
     await ref.read(authSessionCacheProvider).clear().catchError((_) {});
     ref.invalidate(historyControllerProvider);
+    ref.invalidate(salesControllerProvider);
     ref.invalidate(voucherControllerProvider);
     state = const AuthState(initialized: true);
   }

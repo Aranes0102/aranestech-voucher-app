@@ -8,6 +8,7 @@ import '../../features/auth/presentation/login_screen.dart';
 import '../../features/history/presentation/history_screen.dart';
 import '../../features/printing/printer_settings_screen.dart';
 import '../../features/printing/voucher_design_screen.dart';
+import '../../features/sales/presentation/sales_screen.dart';
 import '../../features/voucher/presentation/home_create_screen.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
@@ -58,6 +59,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(path: '/', builder: (_, _) => const HomeCreateScreen()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/sales', builder: (_, _) => const SalesScreen()),
             ],
           ),
           StatefulShellBranch(
@@ -130,6 +136,10 @@ class _AppShell extends StatelessWidget {
           NavigationDestination(
             icon: Icon(Icons.qr_code_2_rounded),
             label: 'Create',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.bar_chart_rounded),
+            label: 'Sales',
           ),
           NavigationDestination(
             icon: Icon(Icons.history_rounded),

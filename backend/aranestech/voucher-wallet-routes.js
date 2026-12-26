@@ -92,6 +92,7 @@ function registerVoucherWalletRoutes(app, deps) {
     requireSuperAdmin,
     getSukiUser = (req) => req.sukiUser || null,
     resolvePortalOwner = () => null,
+    resolvePortalRouter = () => null,
   } = deps;
 
   let voucherQueue = Promise.resolve();
@@ -778,9 +779,15 @@ function registerVoucherWalletRoutes(app, deps) {
 
       const addedSentimo = Math.round(Number(voucher.amountPiso) * 100);
       const prevStatus = voucher.status;
+      const portalKey = String((req.body && req.body.key) || '').trim();
+      const portalRouter = portalKey ? resolvePortalRouter(portalKey) : null;
       voucher.status = 'redeemed';
       voucher.redeemedBy = suki.username;
       voucher.redeemedAt = new Date().toISOString();
+      if (portalRouter && portalRouter.routerKey) {
+        voucher.redeemedRouterKey = String(portalRouter.routerKey);
+        voucher.redeemedRouterName = String(portalRouter.routerLabel || portalRouter.routerKey);
+      }
       vouchersMap[code] = voucher;
       dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
 
@@ -803,6 +810,8 @@ function registerVoucherWalletRoutes(app, deps) {
         voucher.status = prevStatus;
         voucher.redeemedBy = null;
         voucher.redeemedAt = null;
+        delete voucher.redeemedRouterKey;
+        delete voucher.redeemedRouterName;
         vouchersMap[code] = voucher;
         dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
         return { status: 500, body: { success: false, error: (credit && credit.error) || 'Hindi naidagdag ang balanse.' } };
