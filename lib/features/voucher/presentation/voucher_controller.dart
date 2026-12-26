@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../main.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../data/voucher_repository.dart';
 import '../domain/voucher_models.dart';
@@ -32,12 +33,20 @@ class VoucherController extends Notifier<VoucherCreateState> {
   }) async {
     state = const VoucherCreateState(isSubmitting: true);
     try {
+      var prefix = 'AT';
+      try {
+        final cfg = await ref.read(printerPrefsProvider).load();
+        prefix = cfg.template.safePrefix;
+      } catch (_) {
+        prefix = 'AT';
+      }
       final batch = await ref
           .read(voucherRepositoryProvider)
           .createVouchers(
             amountPiso: amountPiso,
             quantity: quantity,
             note: note,
+            prefix: prefix,
           );
       state = VoucherCreateState(lastBatch: batch);
       // Refresh operator totals silently after issuing vouchers.

@@ -11,7 +11,12 @@ class _FakeHistoryRepo implements VoucherRepository {
   String lastStatusFilter = 'all';
 
   @override
-  Future<VoucherBatch> createVouchers({required int amountPiso, required int quantity, String note = ''}) {
+  Future<VoucherBatch> createVouchers({
+    required int amountPiso,
+    required int quantity,
+    String note = '',
+    String prefix = 'AT',
+  }) {
     throw UnimplementedError();
   }
 

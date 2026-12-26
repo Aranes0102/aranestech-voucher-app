@@ -3,74 +3,115 @@ import 'package:intl/intl.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 
 import '../voucher/domain/voucher_models.dart';
+import 'voucher_template.dart';
 
 class EscPosPt210Driver {
   const EscPosPt210Driver();
 
   static Future<List<int>> buildReceiptBytes(
     VoucherItem voucher, {
-    required String shopName,
+    String? shopName,
+    VoucherTemplateConfig? template,
   }) async {
+    final cfg =
+        template ??
+        VoucherTemplateConfig(
+          shopName: shopName ?? VoucherTemplateConfig.defaultShopName,
+        );
     final profile = await CapabilityProfile.load();
     final gen = Generator(PaperSize.mm58, profile);
     final expFmt = DateFormat('MMM d, yyyy').format(voucher.expiresAt.toLocal());
-    final safeShop = shopName.trim().isEmpty ? 'AranesTech WiFi' : shopName.trim();
+
+    final (amountSize, codeSize) = switch (cfg.textSize) {
+      VoucherTextSize.small => (PosTextSize.size1, PosTextSize.size1),
+      VoucherTextSize.medium => (PosTextSize.size2, PosTextSize.size1),
+      VoucherTextSize.large => (PosTextSize.size2, PosTextSize.size2),
+    };
+    final codeWidth = cfg.textSize == VoucherTextSize.large
+        ? PosTextSize.size1
+        : PosTextSize.size1;
 
     final bytes = <int>[];
     bytes.addAll(gen.reset());
-    bytes.addAll(
-      gen.text(
-        safeShop,
-        styles: const PosStyles(
-          align: PosAlign.center,
-          bold: true,
-          height: PosTextSize.size1,
-          width: PosTextSize.size1,
+
+    if (cfg.showShopName) {
+      bytes.addAll(
+        gen.text(
+          cfg.safeShopName,
+          styles: const PosStyles(
+            align: PosAlign.center,
+            bold: true,
+            height: PosTextSize.size1,
+            width: PosTextSize.size1,
+          ),
         ),
-      ),
-    );
-    bytes.addAll(gen.hr());
+      );
+      bytes.addAll(gen.hr());
+    }
+
     bytes.addAll(
       gen.text(
         'PHP ${voucher.amountPiso}',
-        styles: const PosStyles(
+        styles: PosStyles(
           align: PosAlign.center,
           bold: true,
-          height: PosTextSize.size2,
-          width: PosTextSize.size2,
+          height: amountSize,
+          width: amountSize,
         ),
       ),
     );
-    bytes.addAll(gen.feed(1));
+
+    if (cfg.preset != VoucherPreset.tipidPapel) {
+      bytes.addAll(gen.feed(1));
+    }
+
     bytes.addAll(
       gen.text(
         voucher.code,
-        styles: const PosStyles(
+        styles: PosStyles(
           align: PosAlign.center,
           bold: true,
-          height: PosTextSize.size2,
-          width: PosTextSize.size1,
+          height: codeSize,
+          width: codeWidth,
         ),
       ),
     );
-    bytes.addAll(gen.feed(1));
-    bytes.addAll(
-      gen.qrcode(voucher.qrPayload, size: QRSize.size6, align: PosAlign.center),
-    );
-    bytes.addAll(gen.feed(1));
-    bytes.addAll(
-      gen.text(
-        'Redeem sa AranesTech Pitaka',
-        styles: const PosStyles(align: PosAlign.center),
-      ),
-    );
-    bytes.addAll(
-      gen.text(
-        'Valid until $expFmt',
-        styles: const PosStyles(align: PosAlign.center),
-      ),
-    );
-    bytes.addAll(gen.feed(3));
+
+    if (cfg.showQr) {
+      bytes.addAll(gen.feed(1));
+      final qrSize =
+          (cfg.preset == VoucherPreset.katamtaman ||
+              cfg.textSize == VoucherTextSize.small)
+          ? QRSize.size4
+          : QRSize.size6;
+      bytes.addAll(
+        gen.qrcode(voucher.qrPayload, size: qrSize, align: PosAlign.center),
+      );
+      bytes.addAll(gen.feed(1));
+    }
+
+    if (cfg.safeFooter.isNotEmpty) {
+      bytes.addAll(
+        gen.text(
+          cfg.safeFooter,
+          styles: const PosStyles(align: PosAlign.center),
+        ),
+      );
+    }
+
+    if (cfg.showExpiry) {
+      final expLabel = cfg.preset == VoucherPreset.tipidPapel
+          ? 'Exp: $expFmt'
+          : 'Valid until $expFmt';
+      bytes.addAll(
+        gen.text(
+          expLabel,
+          styles: const PosStyles(align: PosAlign.center),
+        ),
+      );
+    }
+
+    bytes.addAll(gen.feed(cfg.thermalFeedLines));
     return bytes;
   }
 
@@ -81,7 +122,8 @@ class EscPosPt210Driver {
   Future<bool> printVouchers(
     List<VoucherItem> vouchers, {
     required String macAddress,
-    required String shopName,
+    String? shopName,
+    VoucherTemplateConfig? template,
   }) async {
     if (macAddress.isEmpty) {
       throw StateError('Pumili muna ng PT-210 Bluetooth printer sa Settings.');
@@ -93,7 +135,11 @@ class EscPosPt210Driver {
       throw StateError('Hindi maka-connect sa PT-210 ($macAddress).');
     }
     for (final v in vouchers) {
-      final bytes = await buildReceiptBytes(v, shopName: shopName);
+      final bytes = await buildReceiptBytes(
+        v,
+        shopName: shopName,
+        template: template,
+      );
       final ok = await PrintBluetoothThermal.writeBytes(bytes);
       if (!ok) {
         throw StateError('Nabigo ang pag-print sa PT-210.');

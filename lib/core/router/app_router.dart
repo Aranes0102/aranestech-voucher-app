@@ -7,6 +7,7 @@ import '../../features/auth/presentation/gate_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/history/presentation/history_screen.dart';
 import '../../features/printing/printer_settings_screen.dart';
+import '../../features/printing/voucher_design_screen.dart';
 import '../../features/voucher/presentation/home_create_screen.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
@@ -68,6 +69,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/settings/printer',
                 builder: (_, _) => const PrinterSettingsScreen(),
+              ),
+              GoRoute(
+                path: '/settings/voucher-design',
+                builder: (_, _) => const VoucherDesignScreen(),
               ),
             ],
           ),

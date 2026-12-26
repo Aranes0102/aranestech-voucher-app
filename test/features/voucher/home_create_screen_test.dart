@@ -24,6 +24,7 @@ class _FakeVoucherRepo implements VoucherRepository {
     required int amountPiso,
     required int quantity,
     String note = '',
+    String prefix = 'AT',
   }) async {
     lastAmount = amountPiso;
     lastQuantity = quantity;

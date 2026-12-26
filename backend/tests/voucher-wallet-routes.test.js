@@ -153,7 +153,7 @@ function setupHarness(overrides = {}) {
   return { app, hooks, users, routersByUser, creditsByUser, dbStore };
 }
 
-test('single and batch minting generates AT-XXXX-XXXX codes with unambiguous alphabet and 0% fee', async () => {
+test('single and batch minting generates AT-123456 codes with 6 digits and 0% fee', async () => {
   const { app, users } = setupHarness();
   const opA = users[0];
 
@@ -164,7 +164,8 @@ test('single and batch minting generates AT-XXXX-XXXX codes with unambiguous alp
   assert.equal(single.status, 200);
   assert.equal(single.body.data.quantity, 1);
   assert.equal(single.body.data.amountPiso, 20);
-  assert.match(single.body.data.vouchers[0].code, /^AT-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/);
+  assert.equal(single.body.data.prefix, 'AT');
+  assert.match(single.body.data.vouchers[0].code, /^AT-\d{6}$/);
 
   const batch = await app.invoke('POST', '/api/voucher-app/vouchers', {
     user: opA,
@@ -177,6 +178,116 @@ test('single and batch minting generates AT-XXXX-XXXX codes with unambiguous alp
   assert.equal(codes.size, 10);
   const expMs = Date.parse(batch.body.data.vouchers[0].expiresAt) - Date.now();
   assert.ok(expMs > 29 * 86400000 && expMs < 31 * 86400000);
+});
+
+test('supports custom 2-letter prefix and rejects invalid prefixes with 400', async () => {
+  const { app, users } = setupHarness();
+  const opA = users[0];
+
+  const custom = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 20, prefix: 'jp' },
+  });
+  assert.equal(custom.status, 200);
+  assert.equal(custom.body.data.prefix, 'JP');
+  assert.match(custom.body.data.vouchers[0].code, /^JP-\d{6}$/);
+
+  for (const prefix of ['A', 'ABC', '12', 'A1']) {
+    const bad = await app.invoke('POST', '/api/voucher-app/vouchers', {
+      user: opA,
+      body: { amountPiso: 20, prefix },
+    });
+    assert.equal(bad.status, 400, `Expected 400 for prefix ${JSON.stringify(prefix)}`);
+  }
+});
+
+test('legacy AT-XXXX-XXXX voucher still redeems cleanly', async () => {
+  const { app, users, dbStore } = setupHarness();
+  const suki = users[3];
+  const nowIso = new Date().toISOString();
+  const expIso = new Date(Date.now() + 86400000).toISOString();
+
+  dbStore.saveJSON('vouchers', {
+    'AT-ABCD-EFGH': {
+      id: 'v_legacy1',
+      code: 'AT-ABCD-EFGH',
+      batchId: 'BAT-LEGACY',
+      ownerUsername: 'opA',
+      amountPiso: 50,
+      note: '',
+      status: 'active',
+      createdAt: nowIso,
+      expiresAt: expIso,
+      redeemedBy: null,
+      redeemedAt: null,
+      voidedAt: null,
+    },
+  });
+
+  const redeem = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki,
+    body: { code: 'at-abcd-efgh' },
+  });
+  assert.equal(redeem.status, 200);
+  assert.equal(redeem.body.data.addedSentimo, 5000);
+  assert.equal(redeem.body.data.code, 'AT-ABCD-EFGH');
+});
+
+test('redeem rate limits after 5 unknown codes per Suki, isolates users, and clears on success', async () => {
+  const { app, users } = setupHarness();
+  const opA = users[0];
+  const suki1 = users[3];
+  const suki2 = { username: 'suki2', fullName: 'Suki Two', role: 'suki', status: 'active' };
+
+  const minted = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 20 },
+  });
+  const validCode = minted.body.data.vouchers[0].code;
+
+  for (let i = 0; i < 5; i += 1) {
+    const miss = await app.invoke('POST', '/api/suki/voucher/redeem', {
+      suki: suki1,
+      body: { code: `AT-00000${i}` },
+    });
+    assert.equal(miss.status, 404);
+  }
+
+  const blocked = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki: suki1,
+    body: { code: validCode },
+  });
+  assert.equal(blocked.status, 429);
+
+  // Another Suki is unaffected and succeeds.
+  const otherOk = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki: suki2,
+    body: { code: validCode },
+  });
+  assert.equal(otherOk.status, 200);
+
+  // Verify successful redeem clears prior failures for a user.
+  const minted2 = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 20 },
+  });
+  for (let i = 0; i < 4; i += 1) {
+    const miss = await app.invoke('POST', '/api/suki/voucher/redeem', {
+      suki: suki2,
+      body: { code: `ZZ-99999${i}` },
+    });
+    assert.equal(miss.status, 404);
+  }
+  const ok2 = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki: suki2,
+    body: { code: minted2.body.data.vouchers[0].code },
+  });
+  assert.equal(ok2.status, 200);
+  const missAfterReset = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki: suki2,
+    body: { code: 'ZZ-111111' },
+  });
+  assert.equal(missAfterReset.status, 404);
 });
 
 test('rejects invalid amountPiso, fractional amount, out-of-range quantity, and daily cap > 500', async () => {

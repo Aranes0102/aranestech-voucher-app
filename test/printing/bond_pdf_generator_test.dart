@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:aranestech_voucher/features/printing/bond_pdf_generator.dart';
+import 'package:aranestech_voucher/features/printing/voucher_template.dart';
 import 'package:aranestech_voucher/features/voucher/domain/voucher_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
@@ -35,7 +36,7 @@ void main() {
     expect(_countPdfPages(bytes), 1);
   });
 
-  test('100 vouchers builds valid 5-page A4 PDF (24+24+24+24+4)', () async {
+  test('100 vouchers builds valid 5-page A4 PDF (24+24+24+24+4) for Default', () async {
     final bytes = await BondPdfGenerator.buildBatchPdf(
       _makeVouchers(100),
       shopName: 'AranesTech WiFi Center',
@@ -43,5 +44,18 @@ void main() {
     );
     expect(String.fromCharCodes(bytes.take(4)), '%PDF');
     expect(_countPdfPages(bytes), 5);
+  });
+
+  test('100 vouchers builds valid 3-page A4 PDF (40+40+20) for Tipid Papel', () async {
+    final bytes = await BondPdfGenerator.buildBatchPdf(
+      _makeVouchers(100),
+      template: VoucherTemplateConfig.forPreset(
+        VoucherPreset.tipidPapel,
+        shopName: 'AranesTech WiFi Center',
+      ),
+      format: PdfPageFormat.a4,
+    );
+    expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+    expect(_countPdfPages(bytes), 3);
   });
 }

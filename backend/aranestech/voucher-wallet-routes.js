@@ -10,7 +10,9 @@ const OP_WALLET_TXNS_KEY = 'suki-op-wallet-txns';
 const OP_STATS_KEY = 'voucher-op-stats';
 const OP_TXN_MAX = 500;
 const TOPUP_URL = 'https://remote.aranestech.com/vpn-dashboard.html';
-const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const REDEEM_MAX_FAILS = 5;
+const REDEEM_FAIL_WINDOW_MS = 10 * 60 * 1000;
+const DEFAULT_PREFIX = 'AT';
 
 const DEFAULT_CONFIG = {
   minPiso: 5,
@@ -27,14 +29,21 @@ function normalizeCode(raw) {
   return String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
 }
 
-function generateVoucherCode(existing) {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const bytes = crypto.randomBytes(8);
-    let chars = '';
-    for (let i = 0; i < 8; i += 1) {
-      chars += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
-    }
-    const code = 'AT-' + chars.slice(0, 4) + '-' + chars.slice(4, 8);
+function sanitizePrefix(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true, prefix: DEFAULT_PREFIX };
+  }
+  const clean = String(raw).trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(clean)) {
+    return { ok: true, prefix: clean };
+  }
+  return { ok: false, error: 'Ang voucher prefix ay dapat eksaktong 2 letra (A-Z), hal. AT.' };
+}
+
+function generateVoucherCode(existing, prefix = DEFAULT_PREFIX) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const digits = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const code = `${prefix}-${digits}`;
     if (!existing[code]) return code;
   }
   throw new Error('Failed to generate unique voucher code.');
@@ -86,6 +95,33 @@ function registerVoucherWalletRoutes(app, deps) {
 
   let voucherQueue = Promise.resolve();
   const opWalletQueues = new Map();
+  const redeemRateCfg = deps.redeemRateLimit || {};
+  const redeemMaxFails = Number.isInteger(Number(redeemRateCfg.maxFails)) && Number(redeemRateCfg.maxFails) >= 1
+    ? Number(redeemRateCfg.maxFails) : REDEEM_MAX_FAILS;
+  const redeemWindowMs = Number.isFinite(Number(redeemRateCfg.windowMs)) && Number(redeemRateCfg.windowMs) >= 1000
+    ? Number(redeemRateCfg.windowMs) : REDEEM_FAIL_WINDOW_MS;
+  const redeemFailures = new Map();
+
+  function pruneRedeemFailures(username, nowMs) {
+    const prev = redeemFailures.get(username);
+    if (!prev || prev.length === 0) return [];
+    const cutoff = nowMs - redeemWindowMs;
+    const kept = prev.filter((ts) => ts > cutoff);
+    if (kept.length === 0) redeemFailures.delete(username);
+    else redeemFailures.set(username, kept);
+    return kept;
+  }
+
+  function recordRedeemFailure(username, nowMs) {
+    const kept = pruneRedeemFailures(username, nowMs);
+    kept.push(nowMs);
+    redeemFailures.set(username, kept);
+    if (redeemFailures.size > 1000) {
+      for (const key of redeemFailures.keys()) {
+        pruneRedeemFailures(key, nowMs);
+      }
+    }
+  }
 
   function withVoucherLock(fn) {
     const next = voucherQueue.catch(() => {}).then(fn);
@@ -386,6 +422,14 @@ function registerVoucherWalletRoutes(app, deps) {
     const amountPiso = Number(b.amountPiso);
     const quantity = b.quantity === undefined || b.quantity === null ? 1 : Number(b.quantity);
     const note = String(b.note || '').trim().slice(0, 120);
+    const prefixCheck = sanitizePrefix(b.prefix);
+    if (!prefixCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        error: prefixCheck.error,
+      });
+    }
+    const prefix = prefixCheck.prefix;
 
     if (!Number.isInteger(amountPiso) || amountPiso < cfg.minPiso || amountPiso > cfg.maxPiso) {
       return res.status(400).json({
@@ -456,7 +500,7 @@ function registerVoucherWalletRoutes(app, deps) {
       const batchId = 'BAT-' + nowMs.toString(36).toUpperCase() + '-' + crypto.randomBytes(2).toString('hex').toUpperCase();
       const created = [];
       for (let i = 0; i < quantity; i += 1) {
-        const code = generateVoucherCode(vouchersMap);
+        const code = generateVoucherCode(vouchersMap, prefix);
         const item = {
           id: 'v_' + crypto.randomBytes(6).toString('hex'),
           code,
@@ -496,6 +540,7 @@ function registerVoucherWalletRoutes(app, deps) {
           error: '',
           data: {
             batchId,
+            prefix,
             createdAt: nowIso,
             amountPiso,
             quantity,
@@ -657,11 +702,20 @@ function registerVoucherWalletRoutes(app, deps) {
       return res.status(400).json({ success: false, error: 'Ilagay ang voucher code.' });
     }
 
+    const recentFails = pruneRedeemFailures(suki.username, Date.now());
+    if (recentFails.length >= redeemMaxFails) {
+      return res.status(429).json({
+        success: false,
+        error: 'Masyadong maraming maling voucher code. Subukan ulit makalipas ang 10 minuto.',
+      });
+    }
+
     const result = await withVoucherLock(async () => {
       await dbStore.refreshKey(VOUCHERS_KEY);
       const vouchersMap = dbStore.loadJSON(VOUCHERS_KEY, {}) || {};
       const voucher = vouchersMap[code];
       if (!voucher) {
+        recordRedeemFailure(suki.username, Date.now());
         return { status: 404, body: { success: false, error: 'Walang ganyang voucher code.' } };
       }
       if (voucher.status === 'redeemed') {
@@ -705,6 +759,8 @@ function registerVoucherWalletRoutes(app, deps) {
         dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
         return { status: 500, body: { success: false, error: (credit && credit.error) || 'Hindi naidagdag ang balanse.' } };
       }
+
+      redeemFailures.delete(suki.username);
 
       return {
         status: 200,

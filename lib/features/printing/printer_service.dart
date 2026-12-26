@@ -26,17 +26,17 @@ class PrinterService {
         await pt210.printVouchers(
           vouchers,
           macAddress: cfg.pt210Mac,
-          shopName: cfg.shopName,
+          template: cfg.template,
         );
       case PrinterMode.funPrintBle:
         await funPrint.printVouchers(
           vouchers,
           deviceId: cfg.funPrintId,
-          shopName: cfg.shopName,
+          template: cfg.template,
           variant: parseFunPrintVariant(cfg.funPrintVariant),
         );
       case PrinterMode.bondPaperPdf:
-        await BondPdfGenerator.printPdf(vouchers, shopName: cfg.shopName);
+        await BondPdfGenerator.printPdf(vouchers, template: cfg.template);
     }
   }
 
@@ -46,6 +46,7 @@ class PrinterService {
   ) async {
     final cfg = await _prefs.load();
     if (!context.mounted) return;
+    final cardsPerPage = cfg.template.bondCardsPerPage;
     final selected = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -83,7 +84,7 @@ class PrinterService {
             ListTile(
               leading: const Icon(Icons.picture_as_pdf_rounded),
               title: const Text('Bond Paper (A4 PDF Print)'),
-              subtitle: Text('${vouchers.length} voucher(s) • 24 cards/page'),
+              subtitle: Text('${vouchers.length} voucher(s) • $cardsPerPage cards/page'),
               onTap: () => Navigator.pop(ctx, 'pdf'),
             ),
             ListTile(
@@ -107,7 +108,7 @@ class PrinterService {
         case 'pdf':
           await printWithMode(PrinterMode.bondPaperPdf, vouchers);
         case 'share_pdf':
-          await BondPdfGenerator.sharePdf(vouchers, shopName: cfg.shopName);
+          await BondPdfGenerator.sharePdf(vouchers, template: cfg.template);
       }
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

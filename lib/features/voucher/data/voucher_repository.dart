@@ -10,6 +10,7 @@ abstract class VoucherRepository {
     required int amountPiso,
     required int quantity,
     String note = '',
+    String prefix = 'AT',
   });
 
   Future<List<VoucherItem>> listVouchers({
@@ -46,11 +47,17 @@ class HttpVoucherRepository implements VoucherRepository {
     required int amountPiso,
     required int quantity,
     String note = '',
+    String prefix = 'AT',
   }) async {
     try {
       final res = await _apiClient.dio.post<Map<String, dynamic>>(
         '/api/voucher-app/vouchers',
-        data: {'amountPiso': amountPiso, 'quantity': quantity, 'note': note},
+        data: {
+          'amountPiso': amountPiso,
+          'quantity': quantity,
+          'note': note,
+          'prefix': prefix,
+        },
       );
       final data =
           (res.data?['data'] as Map?)?.cast<String, dynamic>() ?? const {};

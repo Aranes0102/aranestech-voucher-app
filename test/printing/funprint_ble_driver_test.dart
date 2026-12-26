@@ -2,12 +2,13 @@ import 'dart:typed_data';
 
 import 'package:aranestech_voucher/features/printing/funprint_ble_driver.dart';
 import 'package:aranestech_voucher/features/printing/printer_models.dart';
+import 'package:aranestech_voucher/features/printing/voucher_template.dart';
 import 'package:aranestech_voucher/features/voucher/domain/voucher_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 VoucherItem _sampleVoucher() => VoucherItem(
   id: 'v_fp',
-  code: 'AT-ABCD-2345',
+  code: 'AT-123456',
   batchId: 'BAT-FP',
   ownerUsername: 'opA',
   amountPiso: 1000,
@@ -62,6 +63,32 @@ void main() {
     expect(packets, isNotEmpty);
     expect(packets.first[0], 0x22);
     expect(packets.first[1], 0x21);
+  });
+
+  test('Tipid Papel bitmap is strictly 384px wide and much shorter than Default', () {
+    final defBmp = FunPrintBleDriver.renderVoucherBitmap384(
+      _sampleVoucher(),
+      template: VoucherTemplateConfig.forPreset(VoucherPreset.defaultFull),
+    );
+    final tipidCfg = VoucherTemplateConfig.forPreset(VoucherPreset.tipidPapel);
+    final tipidBmp = FunPrintBleDriver.renderVoucherBitmap384(
+      _sampleVoucher(),
+      template: tipidCfg,
+    );
+    expect(tipidBmp.widthPx, 384);
+    expect(tipidBmp.bytesPerRow, 48);
+    expect(tipidBmp.monoBytes.length, tipidBmp.heightPx * 48);
+    expect(tipidBmp.heightPx, lessThan(180));
+    expect(defBmp.heightPx, greaterThan(300));
+    expect(tipidBmp.heightPx, lessThan(defBmp.heightPx));
+
+    final packets = FunPrintBleDriver.encodePackets(
+      tipidBmp.monoBytes,
+      tipidBmp.heightPx,
+      FunPrintProtocolVariant.gb01Mx06,
+      feedDots: tipidCfg.funPrintFeedDots,
+    );
+    expect(packets.last[6], 0x20);
   });
 
   test('chunkFrame splits 56-byte frame into <=20-byte chunks preserving all bytes', () {

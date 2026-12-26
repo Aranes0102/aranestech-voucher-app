@@ -96,7 +96,7 @@ class VoucherReceiptSheet extends ConsumerWidget {
                 ),
               ),
               Text(
-                'Valid until $expFmt • Redeem sa AranesTech Pitaka',
+                'Valid until $expFmt • Redeem sa AranesTech Wallet',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
@@ -13,6 +14,7 @@ import '../auth/presentation/auth_controller.dart';
 import '../voucher/domain/voucher_models.dart';
 import 'printer_models.dart';
 import 'printer_service.dart';
+import 'voucher_template.dart';
 
 class PrinterSettingsScreen extends ConsumerStatefulWidget {
   const PrinterSettingsScreen({super.key});
@@ -23,7 +25,6 @@ class PrinterSettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
-  final _shopCtrl = TextEditingController();
   PrinterPrefsData _data = const PrinterPrefsData();
   List<BluetoothInfo> _pt210Devices = const [];
   List<BleDevice> _bleResults = const [];
@@ -41,7 +42,6 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   void dispose() {
     _scanSub?.cancel();
     UniversalBle.stopScan().catchError((_) {});
-    _shopCtrl.dispose();
     super.dispose();
   }
 
@@ -55,7 +55,6 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
       patchLabel = 'Local / debug build';
     }
     if (!mounted) return;
-    _shopCtrl.text = loaded.shopName;
     setState(() {
       _data = loaded;
       _shorebirdLabel = patchLabel;
@@ -144,7 +143,7 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
   Future<void> _testPrint(PrinterMode mode) async {
     final sample = VoucherItem(
       id: 'test',
-      code: 'AT-TEST-2345',
+      code: '${_data.template.safePrefix}-123456',
       batchId: 'TEST',
       ownerUsername: 'test',
       amountPiso: 20,
@@ -168,39 +167,38 @@ class _PrinterSettingsScreenState extends ConsumerState<PrinterSettingsScreen> {
     }
   }
 
+  Future<void> _openVoucherDesign() async {
+    await context.push('/settings/voucher-design');
+    if (mounted) {
+      await _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    final tpl = _data.template;
     return Scaffold(
       appBar: AppBar(title: const Text('Printer & App Settings')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Shop Header Name',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _shopCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'Hal. Juan PisoWiFi',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton(
-                    onPressed: () =>
-                        _save(_data.copyWith(shopName: _shopCtrl.text.trim())),
-                    child: const Text('I-save ang Shop Name'),
-                  ),
-                ],
+            child: ListTile(
+              leading: const Icon(Icons.tune_rounded),
+              title: const Text(
+                'Voucher Design & Prefix',
+                style: TextStyle(fontWeight: FontWeight.bold),
               ),
+              subtitle: Text(
+                '${tpl.preset.label} • ${tpl.safePrefix}-123456 • '
+                '${tpl.showQr ? 'QR ON' : 'Text-Only'} • '
+                '${tpl.textSize.label}\n'
+                'Shop: ${tpl.safeShopName}',
+              ),
+              isThreeLine: true,
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _openVoucherDesign,
             ),
           ),
           const SizedBox(height: 12),

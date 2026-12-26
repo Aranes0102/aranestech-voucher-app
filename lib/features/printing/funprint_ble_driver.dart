@@ -7,6 +7,7 @@ import 'package:universal_ble/universal_ble.dart';
 
 import '../voucher/domain/voucher_models.dart';
 import 'printer_models.dart';
+import 'voucher_template.dart';
 
 class MonoBitmap384 {
   const MonoBitmap384({
@@ -76,83 +77,153 @@ class FunPrintBleDriver {
 
   static MonoBitmap384 renderVoucherBitmap384(
     VoucherItem voucher, {
-    required String shopName,
+    String? shopName,
+    VoucherTemplateConfig? template,
   }) {
-    const heightPx = 360;
-    final canvas = img.Image(width: widthPx, height: heightPx);
-    img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
+    final cfg =
+        template ??
+        VoucherTemplateConfig(
+          shopName: shopName ?? VoucherTemplateConfig.defaultShopName,
+        );
 
-    final black = img.ColorRgb8(0, 0, 0);
-    final trimmedShop = shopName.trim().isEmpty ? 'AranesTech WiFi' : shopName.trim();
+    final (amountFont, amountH, codeFont, codeH) = switch (cfg.textSize) {
+      VoucherTextSize.small => (img.arial24, 28, img.arial14, 20),
+      VoucherTextSize.medium => (img.arial24, 30, img.arial24, 30),
+      VoucherTextSize.large => (img.arial48, 52, img.arial24, 30),
+    };
+
+    final trimmedShop = cfg.safeShopName;
     final safeShop = trimmedShop.length > 26
         ? '${trimmedShop.substring(0, 23)}...'
         : trimmedShop;
 
-    // Header bar
-    img.drawString(
-      canvas,
-      safeShop,
-      font: img.arial24,
-      x: 16,
-      y: 12,
-      color: black,
-    );
-    img.drawLine(canvas, x1: 12, y1: 44, x2: widthPx - 12, y2: 44, color: black, thickness: 2);
+    // Pre-compute QR geometry if enabled so total canvas height fits tightly.
+    QrImage? qrImage;
+    var actualQrSize = 0;
+    var qrScale = 2;
+    if (cfg.showQr) {
+      final qrCode = QrCode.fromData(
+        data: voucher.qrPayload,
+        errorCorrectLevel: QrErrorCorrectLevel.M,
+      );
+      qrImage = QrImage(qrCode);
+      final modules = qrImage.moduleCount;
+      qrScale = (cfg.qrPixelSize ~/ modules).clamp(2, 6);
+      actualQrSize = modules * qrScale;
+    }
 
-    // Price & code
+    var yCursor = 10;
+    final shopY = yCursor;
+    if (cfg.showShopName) {
+      yCursor += 38;
+    }
+    final amountY = yCursor;
+    yCursor += amountH + 6;
+    final codeY = yCursor;
+    yCursor += codeH + 8;
+
+    final qrY = yCursor;
+    if (cfg.showQr && qrImage != null) {
+      yCursor += actualQrSize + 10;
+    }
+
+    final footer = cfg.safeFooter;
+    final footerY = yCursor;
+    if (footer.isNotEmpty) {
+      yCursor += 20;
+    }
+
+    final expY = yCursor;
+    if (cfg.showExpiry) {
+      yCursor += 20;
+    }
+
+    final heightPx = (yCursor + 10).clamp(72, 600);
+    final canvas = img.Image(width: widthPx, height: heightPx);
+    img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
+    final black = img.ColorRgb8(0, 0, 0);
+
+    if (cfg.showShopName) {
+      img.drawString(
+        canvas,
+        safeShop,
+        font: img.arial24,
+        x: 16,
+        y: shopY,
+        color: black,
+      );
+      img.drawLine(
+        canvas,
+        x1: 12,
+        y1: shopY + 30,
+        x2: widthPx - 12,
+        y2: shopY + 30,
+        color: black,
+        thickness: 2,
+      );
+    }
+
     img.drawString(
       canvas,
       'PHP ${voucher.amountPiso}',
-      font: img.arial48,
+      font: amountFont,
       x: 16,
-      y: 54,
+      y: amountY,
       color: black,
     );
     img.drawString(
       canvas,
       voucher.code,
-      font: img.arial24,
+      font: codeFont,
       x: 16,
-      y: 112,
+      y: codeY,
       color: black,
     );
 
-    // Crisp QR matrix centered
-    final qrCode = QrCode.fromData(
-      data: voucher.qrPayload,
-      errorCorrectLevel: QrErrorCorrectLevel.M,
-    );
-    final qrImage = QrImage(qrCode);
-    final modules = qrImage.moduleCount;
-    const targetQrSize = 176;
-    final scale = (targetQrSize ~/ modules).clamp(2, 6);
-    final actualSize = modules * scale;
-    final qrX = (widthPx - actualSize) ~/ 2;
-    const qrY = 148;
-    for (var y = 0; y < modules; y++) {
-      for (var x = 0; x < modules; x++) {
-        if (qrImage.isDark(y, x)) {
-          img.fillRect(
-            canvas,
-            x1: qrX + x * scale,
-            y1: qrY + y * scale,
-            x2: qrX + (x + 1) * scale - 1,
-            y2: qrY + (y + 1) * scale - 1,
-            color: black,
-          );
+    if (cfg.showQr && qrImage != null) {
+      final modules = qrImage.moduleCount;
+      final qrX = (widthPx - actualQrSize) ~/ 2;
+      for (var y = 0; y < modules; y++) {
+        for (var x = 0; x < modules; x++) {
+          if (qrImage.isDark(y, x)) {
+            img.fillRect(
+              canvas,
+              x1: qrX + x * qrScale,
+              y1: qrY + y * qrScale,
+              x2: qrX + (x + 1) * qrScale - 1,
+              y2: qrY + (y + 1) * qrScale - 1,
+              color: black,
+            );
+          }
         }
       }
     }
 
-    final expStr = DateFormat('MMM d, yyyy').format(voucher.expiresAt.toLocal());
-    img.drawString(
-      canvas,
-      'Exp: $expStr',
-      font: img.arial14,
-      x: 16,
-      y: 334,
-      color: black,
-    );
+    if (footer.isNotEmpty) {
+      final safeFooter = footer.length > 42
+          ? '${footer.substring(0, 39)}...'
+          : footer;
+      img.drawString(
+        canvas,
+        safeFooter,
+        font: img.arial14,
+        x: 16,
+        y: footerY,
+        color: black,
+      );
+    }
+
+    if (cfg.showExpiry) {
+      final expStr = DateFormat('MMM d, yyyy').format(voucher.expiresAt.toLocal());
+      img.drawString(
+        canvas,
+        'Exp: $expStr',
+        font: img.arial14,
+        x: 16,
+        y: expY,
+        color: black,
+      );
+    }
 
     // Pack strictly 384px -> 48 bytes per row (1 bit per pixel, 1 = black)
     final out = Uint8List(heightPx * bytesPerRow);
@@ -206,8 +277,10 @@ class FunPrintBleDriver {
   static List<Uint8List> encodePackets(
     Uint8List monoBytes,
     int heightPx,
-    FunPrintProtocolVariant variant,
-  ) {
+    FunPrintProtocolVariant variant, {
+    int feedDots = 0x50,
+  }) {
+    final safeFeed = feedDots.clamp(0x10, 0xFF);
     final packets = <Uint8List>[];
     if (variant == FunPrintProtocolVariant.gb01Mx06) {
       // Set energy (0xAF) and drawing mode bitmap (0xBE)
@@ -219,7 +292,7 @@ class FunPrintBleDriver {
         packets.add(_gb01Frame(0xA2, row));
       }
       // Feed paper
-      packets.add(_gb01Frame(0xA1, const [0x50, 0x00]));
+      packets.add(_gb01Frame(0xA1, [safeFeed, 0x00]));
       return packets;
     }
 
@@ -230,7 +303,7 @@ class FunPrintBleDriver {
       final row = monoBytes.sublist(start, start + bytesPerRow);
       packets.add(_mxw01Frame(0xA4, row));
     }
-    packets.add(_mxw01Frame(0xA5, const [0x40, 0x00]));
+    packets.add(_mxw01Frame(0xA5, [safeFeed, 0x00]));
     return packets;
   }
 
@@ -247,12 +320,18 @@ class FunPrintBleDriver {
   Future<void> printVouchers(
     List<VoucherItem> vouchers, {
     required String deviceId,
-    required String shopName,
+    String? shopName,
+    VoucherTemplateConfig? template,
     required FunPrintProtocolVariant variant,
   }) async {
     if (deviceId.isEmpty) {
       throw StateError('Pumili muna ng Fun Print BLE printer sa Settings.');
     }
+    final cfg =
+        template ??
+        VoucherTemplateConfig(
+          shopName: shopName ?? VoucherTemplateConfig.defaultShopName,
+        );
     await UniversalBle.connect(
       deviceId,
       timeout: const Duration(seconds: 12),
@@ -309,8 +388,13 @@ class FunPrintBleDriver {
       }
 
       for (final v in vouchers) {
-        final bmp = renderVoucherBitmap384(v, shopName: shopName);
-        final packets = encodePackets(bmp.monoBytes, bmp.heightPx, variant);
+        final bmp = renderVoucherBitmap384(v, template: cfg);
+        final packets = encodePackets(
+          bmp.monoBytes,
+          bmp.heightPx,
+          variant,
+          feedDots: cfg.funPrintFeedDots,
+        );
         for (final p in packets) {
           for (final chunk in chunkFrame(p, chunkSize)) {
             await UniversalBle.write(
