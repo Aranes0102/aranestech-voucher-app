@@ -26,15 +26,19 @@ class LoginScreen extends ConsumerWidget {
                       color: AppTheme.navy,
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Column(
+                    child: Column(
                       children: [
-                        Icon(
-                          Icons.confirmation_number_rounded,
-                          size: 56,
-                          color: Colors.white,
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(18),
+                          child: Image.asset(
+                            'assets/images/app_logo.png',
+                            width: 78,
+                            height: 78,
+                            fit: BoxFit.cover,
+                          ),
                         ),
-                        SizedBox(height: 12),
-                        Text(
+                        const SizedBox(height: 12),
+                        const Text(
                           'AranesTech Voucher',
                           style: TextStyle(
                             color: Colors.white,
@@ -42,8 +46,8 @@ class LoginScreen extends ConsumerWidget {
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        SizedBox(height: 4),
-                        Text(
+                        const SizedBox(height: 4),
+                        const Text(
                           'Wallet Top-Up & Thermal Printing Tool\npara sa remote.aranestech.com Owners',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.white70, fontSize: 13),
