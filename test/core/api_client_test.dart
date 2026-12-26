@@ -117,4 +117,26 @@ void main() {
     expect(storage.value, 'existing-tok');
     expect(unauthorizedCalls, 0);
   });
+
+  test('saves X-Renewed-Token response header to TokenStorage', () async {
+    final storage = _FakeTokenStorage()..value = 'old-tok';
+    final adapter = _FakeAdapter(
+      (_) => ResponseBody.fromString(
+        jsonEncode({'success': true}),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json'],
+          'x-renewed-token': ['renewed-tok-999'],
+        },
+      ),
+    );
+    final client = ApiClient(
+      baseUrl: 'https://remote.aranestech.com',
+      tokenStorage: storage,
+      adapter: adapter,
+    );
+
+    await client.dio.get('/api/voucher-app/me');
+    expect(storage.value, 'renewed-tok-999');
+  });
 }

@@ -128,9 +128,12 @@ class EscPosPt210Driver {
     if (macAddress.isEmpty) {
       throw StateError('Pumili muna ng PT-210 Bluetooth printer sa Settings.');
     }
-    final connected = await PrintBluetoothThermal.connect(
+    var connected = await PrintBluetoothThermal.connect(
       macPrinterAddress: macAddress,
     );
+    if (!connected) {
+      connected = await PrintBluetoothThermal.connectionStatus;
+    }
     if (!connected) {
       throw StateError('Hindi maka-connect sa PT-210 ($macAddress).');
     }

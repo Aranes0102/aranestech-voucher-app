@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/storage/printer_prefs.dart';
 import '../../main.dart';
@@ -16,6 +17,17 @@ class PrinterService {
   final EscPosPt210Driver pt210 = const EscPosPt210Driver();
   final FunPrintBleDriver funPrint = const FunPrintBleDriver();
 
+  Future<void> _ensureBtPermissions() async {
+    try {
+      await [
+        Permission.bluetoothScan,
+        Permission.bluetoothConnect,
+      ].request();
+    } catch (_) {
+      // Safe fallback when plugin channel is unavailable in tests.
+    }
+  }
+
   Future<void> printWithMode(
     PrinterMode mode,
     List<VoucherItem> vouchers,
@@ -23,12 +35,14 @@ class PrinterService {
     final cfg = await _prefs.load();
     switch (mode) {
       case PrinterMode.pt210EscPos:
+        await _ensureBtPermissions();
         await pt210.printVouchers(
           vouchers,
           macAddress: cfg.pt210Mac,
           template: cfg.template,
         );
       case PrinterMode.funPrintBle:
+        await _ensureBtPermissions();
         await funPrint.printVouchers(
           vouchers,
           deviceId: cfg.funPrintId,

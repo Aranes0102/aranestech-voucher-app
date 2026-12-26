@@ -5,6 +5,23 @@ import 'package:aranestech_voucher/features/auth/presentation/auth_controller.da
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _MemSessionCache extends SessionCache {
+  Map<String, dynamic>? saved;
+  var clearCalls = 0;
+
+  @override
+  Future<Map<String, dynamic>?> read() async => saved;
+
+  @override
+  Future<void> save(Map<String, dynamic> meJson) async => saved = meJson;
+
+  @override
+  Future<void> clear() async {
+    saved = null;
+    clearCalls += 1;
+  }
+}
+
 class _MemStorage implements TokenStorage {
   String? token;
   @override
@@ -134,5 +151,35 @@ void main() {
     await container.read(authControllerProvider.notifier).signOut();
     expect(container.read(authControllerProvider).session, isNull);
     expect(repo.signOutCalls, 1);
+  });
+
+  test('restoreSession keeps cached session on network failure and clears on 401 token removal', () async {
+    final storage = _MemStorage()..token = 'valid-tok';
+    final cache = _MemSessionCache()..saved = _meJson();
+    final repo = _FakeAuthRepo(() => throw StateError('No internet'));
+    final container = ProviderContainer(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(repo),
+        authTokenStorageProvider.overrideWithValue(storage),
+        authSessionCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // Token still present -> stays logged in using cached session.
+    await container.read(authControllerProvider.notifier).restoreSession();
+    expect(container.read(authControllerProvider).initialized, isTrue);
+    expect(container.read(authControllerProvider).session?.user.username, 'owner1');
+    expect(container.read(authControllerProvider).session?.status, EligibilityStatus.ready);
+
+    // Token cleared (e.g. HTTP 401) -> clears cache and logs out cleanly.
+    storage.token = null;
+    await container.read(authControllerProvider.notifier).restoreSession();
+    expect(container.read(authControllerProvider).session, isNull);
+
+    // signOut clears cache too.
+    cache.saved = _meJson();
+    await container.read(authControllerProvider.notifier).signOut();
+    expect(cache.saved, isNull);
   });
 }

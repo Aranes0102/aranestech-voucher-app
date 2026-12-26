@@ -138,7 +138,7 @@ class FunPrintBleDriver {
       yCursor += 20;
     }
 
-    final heightPx = (yCursor + 10).clamp(72, 600);
+    final heightPx = (yCursor + 20).clamp(80, 600);
     final canvas = img.Image(width: widthPx, height: heightPx);
     img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
     final black = img.ColorRgb8(0, 0, 0);
@@ -278,7 +278,7 @@ class FunPrintBleDriver {
     Uint8List monoBytes,
     int heightPx,
     FunPrintProtocolVariant variant, {
-    int feedDots = 0x50,
+    int feedDots = 140,
   }) {
     final safeFeed = feedDots.clamp(0x10, 0xFF);
     final packets = <Uint8List>[];

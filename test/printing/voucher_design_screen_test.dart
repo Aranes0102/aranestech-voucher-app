@@ -72,7 +72,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('eksaktong 2 letra'), findsOneWidget);
 
-    // Valid 2-letter prefix saves cleanly to PrinterPrefs.
+    // Valid 2-letter prefix + bottom feed slider save cleanly to PrinterPrefs.
+    expect(find.byKey(const Key('bottomFeedSlider')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('prefixField')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('prefixField')), 'JP');
@@ -83,5 +84,6 @@ void main() {
     await tester.pumpAndSettle();
     final reloaded = await prefs.load();
     expect(reloaded.template.safePrefix, 'JP');
+    expect(reloaded.template.thermalFeedLines, 5);
   });
 }

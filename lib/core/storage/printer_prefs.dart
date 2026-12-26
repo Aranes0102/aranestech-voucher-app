@@ -64,6 +64,7 @@ class PrinterPrefs {
   static const _kVoucherTextSize = 'voucher_text_size';
   static const _kVoucherFooterText = 'voucher_footer_text';
   static const _kVoucherShowExpiry = 'voucher_show_expiry';
+  static const _kVoucherBottomFeedLines = 'voucher_bottom_feed_lines';
 
   Future<PrinterPrefsData> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -91,6 +92,9 @@ class PrinterPrefs {
                 prefs.getString(_kVoucherFooterText) ?? defaults.footerText,
             showExpiry:
                 prefs.getBool(_kVoucherShowExpiry) ?? defaults.showExpiry,
+            bottomFeedLines:
+                prefs.getInt(_kVoucherBottomFeedLines) ??
+                defaults.bottomFeedLines,
           )
         : VoucherTemplateConfig.forPreset(
             VoucherPreset.defaultFull,
@@ -129,5 +133,6 @@ class PrinterPrefs {
     await prefs.setString(_kVoucherTextSize, t.textSize.name);
     await prefs.setString(_kVoucherFooterText, t.footerText);
     await prefs.setBool(_kVoucherShowExpiry, t.showExpiry);
+    await prefs.setInt(_kVoucherBottomFeedLines, t.thermalFeedLines);
   }
 }

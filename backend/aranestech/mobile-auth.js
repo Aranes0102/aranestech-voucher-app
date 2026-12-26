@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const https = require('https');
 
-const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const VALID_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
 
 function toBase64Url(input) {
@@ -191,6 +191,12 @@ function createMobileAuth(deps) {
       });
     }
     req.mobileUser = user;
+    const shouldRenew =
+      req.path === '/api/voucher-app/me' ||
+      (parsed.exp - Date.now()) < (TOKEN_TTL_MS - 24 * 60 * 60 * 1000);
+    if (shouldRenew && typeof res.setHeader === 'function') {
+      res.setHeader('X-Renewed-Token', issueToken(user));
+    }
     next();
   }
 

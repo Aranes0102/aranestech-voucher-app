@@ -40,6 +40,7 @@ class VoucherTemplateConfig {
     this.textSize = VoucherTextSize.large,
     this.footerText = defaultFooterText,
     this.showExpiry = true,
+    this.bottomFeedLines = 5,
   });
 
   static const String defaultPrefix = 'AT';
@@ -56,6 +57,7 @@ class VoucherTemplateConfig {
   final VoucherTextSize textSize;
   final String footerText;
   final bool showExpiry;
+  final int bottomFeedLines;
 
   static bool isValidPrefix(String raw) {
     return _prefixRegex.hasMatch(raw.trim().toUpperCase());
@@ -82,6 +84,7 @@ class VoucherTemplateConfig {
         textSize: VoucherTextSize.small,
         footerText: '',
         showExpiry: true,
+        bottomFeedLines: 3,
       ),
       VoucherPreset.katamtaman => VoucherTemplateConfig(
         preset: VoucherPreset.katamtaman,
@@ -92,6 +95,7 @@ class VoucherTemplateConfig {
         textSize: VoucherTextSize.medium,
         footerText: '',
         showExpiry: true,
+        bottomFeedLines: 4,
       ),
       VoucherPreset.defaultFull => VoucherTemplateConfig(
         preset: VoucherPreset.defaultFull,
@@ -102,6 +106,7 @@ class VoucherTemplateConfig {
         textSize: VoucherTextSize.large,
         footerText: defaultFooterText,
         showExpiry: true,
+        bottomFeedLines: 5,
       ),
     };
   }
@@ -119,17 +124,9 @@ class VoucherTemplateConfig {
 
   int get bondCardsPerPage => isCompactBondGrid ? 40 : 24;
 
-  int get thermalFeedLines => switch (preset) {
-    VoucherPreset.tipidPapel => 1,
-    VoucherPreset.katamtaman => 2,
-    VoucherPreset.defaultFull => 3,
-  };
+  int get thermalFeedLines => bottomFeedLines.clamp(2, 8);
 
-  int get funPrintFeedDots => switch (preset) {
-    VoucherPreset.tipidPapel => 0x20,
-    VoucherPreset.katamtaman => 0x38,
-    VoucherPreset.defaultFull => 0x50,
-  };
+  int get funPrintFeedDots => (bottomFeedLines.clamp(2, 8) * 28).clamp(56, 224);
 
   int get qrPixelSize =>
       (preset == VoucherPreset.katamtaman || textSize == VoucherTextSize.small)
@@ -145,6 +142,7 @@ class VoucherTemplateConfig {
     VoucherTextSize? textSize,
     String? footerText,
     bool? showExpiry,
+    int? bottomFeedLines,
   }) {
     return VoucherTemplateConfig(
       preset: preset ?? this.preset,
@@ -155,6 +153,7 @@ class VoucherTemplateConfig {
       textSize: textSize ?? this.textSize,
       footerText: footerText ?? this.footerText,
       showExpiry: showExpiry ?? this.showExpiry,
+      bottomFeedLines: bottomFeedLines ?? this.bottomFeedLines,
     );
   }
 }

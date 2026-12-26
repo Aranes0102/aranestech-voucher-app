@@ -11,13 +11,20 @@ function createMockApp() {
     post(path, ...handlers) {
       routes.set(`POST ${path}`, handlers);
     },
+    get(path, ...handlers) {
+      routes.set(`GET ${path}`, handlers);
+    },
     async invoke(method, path, { body = {}, headers = {} } = {}) {
       const handlers = routes.get(`${method} ${path}`);
       assert.ok(handlers, `Route not registered: ${method} ${path}`);
       const req = { body, headers, method, path };
       let statusCode = 200;
       let payload = null;
+      const resHeaders = {};
       const res = {
+        setHeader(k, v) {
+          resHeaders[String(k).toLowerCase()] = v;
+        },
         status(code) {
           statusCode = code;
           return res;
@@ -34,7 +41,7 @@ function createMockApp() {
         });
         if (!nextCalled) break;
       }
-      return { status: statusCode, body: payload, req };
+      return { status: statusCode, body: payload, headers: resHeaders, req };
     },
   };
 }
@@ -134,7 +141,7 @@ function makeDeps(overrides = {}) {
   };
 }
 
-test('POST /api/mobile/auth/google binds googleSub on first sign-in for VPN Owner and issues 30-day token', async () => {
+test('POST /api/mobile/auth/google binds googleSub on first sign-in for VPN Owner and issues 1-year token', async () => {
   const ctx = makeDeps();
   const auth = createMobileAuth(ctx.deps);
   const app = createMockApp();
@@ -156,9 +163,40 @@ test('POST /api/mobile/auth/google binds googleSub on first sign-in for VPN Owne
   assert.ok(verified);
   assert.equal(verified.u, 'owner1');
   assert.equal(verified.tv, 1);
-  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-  assert.ok(verified.exp - before >= thirtyDaysMs - 5000);
-  assert.ok(verified.exp - before <= thirtyDaysMs + 5000);
+  const oneYearMs = 365 * 24 * 60 * 60 * 1000;
+  assert.ok(verified.exp - before >= oneYearMs - 5000);
+  assert.ok(verified.exp - before <= oneYearMs + 5000);
+});
+
+test('requireMobileOperator sends X-Renewed-Token on /api/voucher-app/me and on older tokens', async () => {
+  const ctx = makeDeps();
+  const auth = createMobileAuth(ctx.deps);
+  const app = createMockApp();
+  app.get('/api/voucher-app/me', auth.requireMobileOperator, (req, res) => {
+    res.json({ success: true, username: req.mobileUser.username });
+  });
+  app.post('/other', auth.requireMobileOperator, (req, res) => {
+    res.json({ success: true });
+  });
+
+  const before = Date.now();
+  const freshToken = auth.issueToken(ctx.users[0]);
+  const meRes = await app.invoke('GET', '/api/voucher-app/me', {
+    headers: { authorization: `Bearer ${freshToken}` },
+  });
+  assert.equal(meRes.status, 200);
+  assert.ok(meRes.headers['x-renewed-token']);
+  const renewed = auth.verifyToken(meRes.headers['x-renewed-token']);
+  const oneYearMs = 365 * 24 * 60 * 60 * 1000;
+  assert.ok(renewed && renewed.exp - before >= oneYearMs - 5000);
+
+  // Token with < 364 days left also renews on non-/me routes
+  const olderToken = auth.issueToken(ctx.users[0], 300 * 24 * 60 * 60 * 1000);
+  const otherRes = await app.invoke('POST', '/other', {
+    headers: { authorization: `Bearer ${olderToken}` },
+  });
+  assert.equal(otherRes.status, 200);
+  assert.ok(otherRes.headers['x-renewed-token']);
 });
 
 test('rejects suki, staff, unknown, and disabled accounts with 403', async () => {

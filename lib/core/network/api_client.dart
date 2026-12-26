@@ -31,6 +31,13 @@ class ApiClient {
           }
           handler.next(options);
         },
+        onResponse: (response, handler) async {
+          final renewed = response.headers.value('x-renewed-token')?.trim();
+          if (renewed != null && renewed.isNotEmpty) {
+            await _tokenStorage.save(renewed);
+          }
+          handler.next(response);
+        },
         onError: (err, handler) async {
           final isAuthLogin =
               err.requestOptions.path.contains('/api/mobile/auth/google');

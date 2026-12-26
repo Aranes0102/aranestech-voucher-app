@@ -88,7 +88,7 @@ void main() {
       FunPrintProtocolVariant.gb01Mx06,
       feedDots: tipidCfg.funPrintFeedDots,
     );
-    expect(packets.last[6], 0x20);
+    expect(packets.last[6], 84);
   });
 
   test('chunkFrame splits 56-byte frame into <=20-byte chunks preserving all bytes', () {

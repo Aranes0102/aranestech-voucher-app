@@ -16,11 +16,13 @@ class GoogleAuthRepository implements AuthRepository {
   GoogleAuthRepository({
     required this._apiClient,
     required this._tokenStorage,
+    this._sessionCache,
     this._serverClientId = AppConfig.googleServerClientId,
   });
 
   final ApiClient _apiClient;
   final TokenStorage _tokenStorage;
+  final SessionCache? _sessionCache;
   final String _serverClientId;
   bool _initialized = false;
 
@@ -76,7 +78,13 @@ class GoogleAuthRepository implements AuthRepository {
       );
       final body = res.data ?? const {};
       final data = (body['data'] as Map?)?.cast<String, dynamic>() ?? const {};
-      return OperatorSession.fromMeJson(data);
+      final session = OperatorSession.fromMeJson(data);
+      try {
+        await _sessionCache?.save(data);
+      } catch (_) {
+        // Storage failures must not break authentication.
+      }
+      return session;
     } on DioException catch (e) {
       final msg =
           (e.response?.data is Map ? (e.response!.data as Map)['error'] : null)
@@ -90,6 +98,9 @@ class GoogleAuthRepository implements AuthRepository {
   @override
   Future<void> signOut() async {
     await _tokenStorage.clear();
+    try {
+      await _sessionCache?.clear();
+    } catch (_) {}
     try {
       await _ensureInitialized();
       await GoogleSignIn.instance.signOut();

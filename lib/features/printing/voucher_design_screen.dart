@@ -384,6 +384,44 @@ class _VoucherDesignScreenState extends ConsumerState<VoucherDesignScreen> {
                             );
                           },
                         ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Bottom Feed (para di maputol ang Expiry)',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${_cfg.thermalFeedLines} lines',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF0F766E),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          key: const Key('bottomFeedSlider'),
+                          value: _cfg.thermalFeedLines.toDouble(),
+                          min: 2,
+                          max: 8,
+                          divisions: 6,
+                          label: '${_cfg.thermalFeedLines} lines',
+                          onChanged: (val) {
+                            setState(
+                              () => _cfg = _cfg.copyWith(
+                                bottomFeedLines: val.round(),
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -520,6 +558,7 @@ class _ThermalPreviewBox extends StatelessWidget {
               style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
             ),
           ],
+          SizedBox(height: cfg.thermalFeedLines * 4.0),
         ],
       ),
     );

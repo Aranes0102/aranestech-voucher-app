@@ -19,9 +19,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   String? lastKey;
 
   ref.listen<AuthState>(authControllerProvider, (_, next) {
-    final nextKey = next.session == null
-        ? 'logged_out'
-        : '${next.session!.user.username}|${next.session!.status.name}';
+    final nextKey =
+        '${next.initialized}|${next.session == null ? 'logged_out' : '${next.session!.user.username}|${next.session!.status.name}'}';
     if (nextKey != lastKey) {
       lastKey = nextKey;
       refresh.ping();
@@ -29,23 +28,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   });
 
   final router = GoRouter(
-    initialLocation: '/login',
+    initialLocation: '/splash',
     refreshListenable: refresh,
     redirect: (context, state) {
       final path = state.matchedLocation;
-      final session = ref.read(authControllerProvider).session;
+      final authState = ref.read(authControllerProvider);
+      if (!authState.initialized) {
+        return path == '/splash' ? null : '/splash';
+      }
+      final session = authState.session;
       if (session == null) {
         return path == '/login' ? null : '/login';
       }
       if (!session.isReady) {
         return path == '/gate' ? null : '/gate';
       }
-      if (path == '/login' || path == '/gate') {
+      if (path == '/splash' || path == '/login' || path == '/gate') {
         return '/';
       }
       return null;
     },
     routes: [
+      GoRoute(path: '/splash', builder: (_, _) => const _SplashScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       GoRoute(path: '/gate', builder: (_, _) => const GateScreen()),
       StatefulShellRoute.indexedStack(
@@ -87,6 +91,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   });
   return router;
 });
+
+class _SplashScreen extends StatelessWidget {
+  const _SplashScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text(
+              'AranesTech Voucher',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _AppShell extends StatelessWidget {
   const _AppShell({required this.shell});

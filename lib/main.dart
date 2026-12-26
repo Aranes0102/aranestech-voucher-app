@@ -15,6 +15,10 @@ final tokenStorageProvider = Provider<TokenStorage>((ref) {
   return SecureTokenStorage();
 });
 
+final sessionCacheProvider = Provider<SessionCache>((ref) {
+  return SessionCache();
+});
+
 final printerPrefsProvider = Provider<PrinterPrefs>((ref) {
   return PrinterPrefs();
 });

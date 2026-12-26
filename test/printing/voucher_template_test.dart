@@ -18,7 +18,8 @@ void main() {
     expect(tipid.isCompactBondGrid, isTrue);
     expect(tipid.bondCardsPerPage, 40);
     expect(tipid.safePrefix, 'JP');
-    expect(tipid.thermalFeedLines, 1);
+    expect(tipid.thermalFeedLines, 3);
+    expect(tipid.funPrintFeedDots, 84);
 
     final katamtaman = VoucherTemplateConfig.forPreset(
       VoucherPreset.katamtaman,
@@ -33,7 +34,8 @@ void main() {
     expect(katamtaman.isCompactBondGrid, isFalse);
     expect(katamtaman.bondCardsPerPage, 24);
     expect(katamtaman.qrPixelSize, 128);
-    expect(katamtaman.thermalFeedLines, 2);
+    expect(katamtaman.thermalFeedLines, 4);
+    expect(katamtaman.funPrintFeedDots, 112);
 
     final def = VoucherTemplateConfig.forPreset(VoucherPreset.defaultFull);
     expect(def.showShopName, isTrue);
@@ -43,7 +45,8 @@ void main() {
     expect(def.showExpiry, isTrue);
     expect(def.isCompactBondGrid, isFalse);
     expect(def.qrPixelSize, 176);
-    expect(def.thermalFeedLines, 3);
+    expect(def.thermalFeedLines, 5);
+    expect(def.funPrintFeedDots, 140);
   });
 
   test('prefix validation and normalization accept only 2 ASCII letters', () {
@@ -70,7 +73,7 @@ void main() {
         VoucherPreset.tipidPapel,
         shopName: 'New Hub',
         voucherPrefix: 'NH',
-      ).copyWith(showExpiry: false, footerText: 'Thanks'),
+      ).copyWith(showExpiry: false, footerText: 'Thanks', bottomFeedLines: 7),
     );
     await prefs.save(updated);
 
@@ -82,5 +85,6 @@ void main() {
     expect(reloaded.template.showShopName, isFalse);
     expect(reloaded.template.showExpiry, isFalse);
     expect(reloaded.template.footerText, 'Thanks');
+    expect(reloaded.template.thermalFeedLines, 7);
   });
 }
