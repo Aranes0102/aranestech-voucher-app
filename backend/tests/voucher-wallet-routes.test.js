@@ -564,3 +564,49 @@ test('GET /api/suki/voucher/balances returns currentRouter balance when key reso
   assert.equal(withoutKey.status, 200);
   assert.equal(withoutKey.body.data.currentRouter, null);
 });
+
+test('getTotalVoucherBalance, getMaxVoucherBucket, findSpendableVoucherOwner, and getVoucherTxns work accurately', async () => {
+  const adminUser = {
+    username: 'admin',
+    fullName: 'Real Admin',
+    email: 'realadmin@example.com',
+    role: 'super-admin',
+    status: 'active',
+  };
+  const { app, users, hooks } = setupHarness({
+    users: [
+      { username: 'opA', fullName: 'Operator Alpha', role: 'viewer', produkto: 'vpn', status: 'active', voucherSystem: { enabled: true, frozen: false } },
+      { username: 'opB', fullName: 'Operator Beta', role: 'viewer', produkto: 'vpn', status: 'active', voucherSystem: { enabled: true, frozen: false } },
+      adminUser,
+      { username: 'suki1', fullName: 'Suki One', role: 'suki', status: 'active' },
+    ],
+  });
+  const opA = users[0];
+  const opB = users[1];
+  const suki = users[3];
+
+  const vA = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opA, body: { amountPiso: 20 } });
+  const vB = await app.invoke('POST', '/api/voucher-app/vouchers', { user: opB, body: { amountPiso: 50 } });
+  const vAdmin = await app.invoke('POST', '/api/voucher-app/vouchers', { user: adminUser, body: { amountPiso: 10 } });
+
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: vA.body.data.vouchers[0].code } });
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: vB.body.data.vouchers[0].code } });
+  await app.invoke('POST', '/api/suki/voucher/redeem', { suki, body: { code: vAdmin.body.data.vouchers[0].code } });
+
+  assert.equal(hooks.getTotalVoucherBalance('suki1'), 8000);
+  assert.equal(hooks.getMaxVoucherBucket('suki1'), 5000);
+
+  // Preferred owner wins when sufficient
+  assert.equal(hooks.findSpendableVoucherOwner('suki1', 'opA', 2000), 'opA');
+  // Falls back to 'admin' when preferred owner is null or insufficient and 'admin' covers it
+  assert.equal(hooks.findSpendableVoucherOwner('suki1', null, 1000), 'admin');
+  // Falls back to largest covering bucket when 'admin' is insufficient
+  assert.equal(hooks.findSpendableVoucherOwner('suki1', 'opA', 2500), 'opB');
+  assert.equal(hooks.findSpendableVoucherOwner('suki1', null, 3000), 'opB');
+  // Null when no single bucket covers cost
+  assert.equal(hooks.findSpendableVoucherOwner('suki1', null, 6000), null);
+
+  const txns = hooks.getVoucherTxns('suki1');
+  assert.equal(txns.length, 3);
+  assert.equal(txns[0].uri, 'redeem');
+});

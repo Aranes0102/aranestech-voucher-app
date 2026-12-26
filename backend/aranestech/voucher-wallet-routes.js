@@ -215,6 +215,53 @@ function registerVoucherWalletRoutes(app, deps) {
     return Math.max(0, Math.round(Number(row && row.sentimo) || 0));
   }
 
+  function getTotalVoucherBalance(sukiUsername) {
+    const userWallets = (dbStore.loadJSON(OP_WALLETS_KEY, {}) || {})[sukiUsername] || {};
+    let total = 0;
+    for (const row of Object.values(userWallets)) {
+      total += Math.max(0, Math.round(Number(row && row.sentimo) || 0));
+    }
+    return total;
+  }
+
+  function getMaxVoucherBucket(sukiUsername) {
+    const userWallets = (dbStore.loadJSON(OP_WALLETS_KEY, {}) || {})[sukiUsername] || {};
+    let maxVal = 0;
+    for (const row of Object.values(userWallets)) {
+      const val = Math.max(0, Math.round(Number(row && row.sentimo) || 0));
+      if (val > maxVal) maxVal = val;
+    }
+    return maxVal;
+  }
+
+  function findSpendableVoucherOwner(sukiUsername, preferredOwner, costSentimo) {
+    const need = Math.max(1, Math.round(Number(costSentimo) || 0));
+    const userWallets = (dbStore.loadJSON(OP_WALLETS_KEY, {}) || {})[sukiUsername] || {};
+    const balOf = (owner) => Math.max(0, Math.round(Number(userWallets[owner] && userWallets[owner].sentimo) || 0));
+
+    if (preferredOwner && balOf(preferredOwner) >= need) {
+      return preferredOwner;
+    }
+    if (balOf('admin') >= need) {
+      return 'admin';
+    }
+    let bestOwner = null;
+    let bestBal = 0;
+    for (const [owner, row] of Object.entries(userWallets)) {
+      const bal = Math.max(0, Math.round(Number(row && row.sentimo) || 0));
+      if (bal >= need && bal > bestBal) {
+        bestOwner = owner;
+        bestBal = bal;
+      }
+    }
+    return bestOwner;
+  }
+
+  function getVoucherTxns(sukiUsername) {
+    const list = (dbStore.loadJSON(OP_WALLET_TXNS_KEY, {}) || {})[sukiUsername];
+    return Array.isArray(list) ? list : [];
+  }
+
   async function mutateOpWallet(sukiUsername, ownerUsername, txn) {
     return withOpWalletLock(sukiUsername, ownerUsername, async () => {
       const sentimo = Math.round(Number(txn && txn.sentimo) || 0);
@@ -901,6 +948,10 @@ function registerVoucherWalletRoutes(app, deps) {
 
   return {
     getOperatorBalance,
+    getTotalVoucherBalance,
+    getMaxVoucherBucket,
+    findSpendableVoucherOwner,
+    getVoucherTxns,
     debitOperatorBalance,
     refundOperatorBalance,
     getOperatorSalesSummary,
