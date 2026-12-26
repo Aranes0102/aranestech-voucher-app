@@ -148,6 +148,7 @@ function setupHarness(overrides = {}) {
       if (!req.isAdmin) return res.status(403).json({ success: false });
       next();
     },
+    resolvePortalOwner: (key) => (key === 'portalA' ? { username: 'opA', pangalan: 'MainA' } : null),
   });
 
   return { app, hooks, users, routersByUser, creditsByUser, dbStore };
@@ -529,4 +530,37 @@ test('sales summary reports issuedPiso, redeemedPiso, and spentPiso separately',
   assert.equal(summary.issuedCount, 1);
   assert.equal(summary.redeemedCount, 1);
   assert.equal(summary.spentCount, 1);
+});
+
+test('GET /api/suki/voucher/balances returns currentRouter balance when key resolves to owner', async () => {
+  const { app, users } = setupHarness();
+  const opA = users[0];
+  const suki = users[3];
+
+  const created = await app.invoke('POST', '/api/voucher-app/vouchers', {
+    user: opA,
+    body: { amountPiso: 50 },
+  });
+  await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki,
+    body: { code: created.body.data.vouchers[0].code },
+  });
+
+  const withKey = await app.invoke('GET', '/api/suki/voucher/balances', {
+    suki,
+    query: { key: 'portalA' },
+  });
+  assert.equal(withKey.status, 200);
+  assert.deepEqual(withKey.body.data.currentRouter, {
+    ownerUsername: 'opA',
+    ownerLabel: 'Operator Alpha',
+    routerName: 'MainA',
+    balanceSentimo: 5000,
+  });
+
+  const withoutKey = await app.invoke('GET', '/api/suki/voucher/balances', {
+    suki,
+  });
+  assert.equal(withoutKey.status, 200);
+  assert.equal(withoutKey.body.data.currentRouter, null);
 });

@@ -91,6 +91,7 @@ function registerVoucherWalletRoutes(app, deps) {
     requireSuki,
     requireSuperAdmin,
     getSukiUser = (req) => req.sukiUser || null,
+    resolvePortalOwner = () => null,
   } = deps;
 
   let voucherQueue = Promise.resolve();
@@ -801,7 +802,17 @@ function registerVoucherWalletRoutes(app, deps) {
       .filter((b) => b.sentimo > 0);
 
     const txns = ((dbStore.loadJSON(OP_WALLET_TXNS_KEY, {}) || {})[suki.username] || []).slice(0, 50);
-    res.json({ success: true, error: '', data: { balances, txns } });
+    const portalKey = String((req.query && req.query.key) || '').trim();
+    const portalOwner = portalKey ? resolvePortalOwner(portalKey) : null;
+    const currentRouter = portalOwner && portalOwner.username
+      ? {
+          ownerUsername: portalOwner.username,
+          ownerLabel: ownerLabelFor(portalOwner.username),
+          routerName: portalOwner.pangalan || '',
+          balanceSentimo: getOperatorBalance(suki.username, portalOwner.username),
+        }
+      : null;
+    res.json({ success: true, error: '', data: { balances, txns, currentRouter } });
   });
 
   // ---- SUPER ADMIN ----
