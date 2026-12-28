@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,12 +11,14 @@ class GateScreen extends ConsumerWidget {
     super.key,
     this.sessionOverride,
     this.onOpenUrl,
+    this.onOpenBilling,
     this.onRefreshOverride,
     this.onSignOutOverride,
   });
 
   final OperatorSession? sessionOverride;
   final Future<void> Function(String url)? onOpenUrl;
+  final VoidCallback? onOpenBilling;
   final Future<void> Function()? onRefreshOverride;
   final Future<void> Function()? onSignOutOverride;
 
@@ -120,8 +123,20 @@ class GateScreen extends ConsumerWidget {
                       if (status == EligibilityStatus.creditsExpired ||
                           status == EligibilityStatus.noRouter) ...[
                         FilledButton.icon(
-                          onPressed: () => _openUrl(topupUrl),
-                          icon: const Icon(Icons.open_in_new_rounded),
+                          onPressed: () {
+                            if (status != EligibilityStatus.creditsExpired) {
+                              _openUrl(topupUrl);
+                            } else if (onOpenBilling != null) {
+                              onOpenBilling!();
+                            } else {
+                              context.go('/gate/billing');
+                            }
+                          },
+                          icon: Icon(
+                            status == EligibilityStatus.creditsExpired
+                                ? Icons.account_balance_wallet_outlined
+                                : Icons.open_in_new_rounded,
+                          ),
                           label: Text(
                             status == EligibilityStatus.creditsExpired
                                 ? 'Top Up Credits'

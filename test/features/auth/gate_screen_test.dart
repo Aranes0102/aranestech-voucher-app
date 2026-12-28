@@ -30,7 +30,7 @@ OperatorSession _expiredSession() => OperatorSession.fromMeJson({
 
 void main() {
   testWidgets('GateScreen shows Top Up Credits CTA, Refresh, and Sign Out when creditsExpired', (tester) async {
-    String? launchedUrl;
+    var openedBilling = false;
     var refreshed = false;
     var signedOut = false;
 
@@ -39,7 +39,7 @@ void main() {
         child: MaterialApp(
           home: GateScreen(
             sessionOverride: _expiredSession(),
-            onOpenUrl: (u) async => launchedUrl = u,
+            onOpenBilling: () => openedBilling = true,
             onRefreshOverride: () async => refreshed = true,
             onSignOutOverride: () async => signedOut = true,
           ),
@@ -53,7 +53,7 @@ void main() {
 
     await tester.tap(find.text('Top Up Credits'));
     await tester.pump();
-    expect(launchedUrl, 'https://remote.aranestech.com/vpn-dashboard.html');
+    expect(openedBilling, isTrue);
 
     await tester.tap(find.text('Refresh Status'));
     await tester.pump();

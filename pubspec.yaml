@@ -53,6 +53,8 @@ dependencies:
   printing: ^6.0.0
   permission_handler: ^13.1.1
   universal_ble: ^3.5.1
+  image_picker: ^1.2.4
+  gal: ^3.0.2
 
 dev_dependencies:
   flutter_test:

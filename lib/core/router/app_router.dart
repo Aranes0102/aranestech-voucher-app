@@ -2,9 +2,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/auth/domain/operator_session.dart';
 import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/auth/presentation/gate_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
+import '../../features/billing/presentation/billing_screen.dart';
 import '../../features/history/presentation/history_screen.dart';
 import '../../features/printing/printer_settings_screen.dart';
 import '../../features/printing/voucher_design_screen.dart';
@@ -42,8 +44,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return path == '/login' ? null : '/login';
       }
       if (!session.isReady) {
-        return path == '/gate' ? null : '/gate';
+        final canTopUp = session.status == EligibilityStatus.creditsExpired;
+        if (path == '/gate' || (canTopUp && path == '/gate/billing')) {
+          return null;
+        }
+        return '/gate';
       }
+      if (path == '/gate/billing') return '/billing';
       if (path == '/splash' || path == '/login' || path == '/gate') {
         return '/';
       }
@@ -52,7 +59,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/splash', builder: (_, _) => const _SplashScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
-      GoRoute(path: '/gate', builder: (_, _) => const GateScreen()),
+      GoRoute(
+        path: '/gate',
+        builder: (_, _) => const GateScreen(),
+        routes: [
+          GoRoute(path: 'billing', builder: (_, _) => const BillingScreen()),
+        ],
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => _AppShell(shell: shell),
         branches: [
@@ -71,6 +84,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/history',
                 builder: (_, _) => const HistoryScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/billing',
+                builder: (_, _) => const BillingScreen(),
               ),
             ],
           ),
@@ -154,6 +175,10 @@ class _AppShell extends StatelessWidget {
           NavigationDestination(
             icon: Icon(Icons.history_rounded),
             label: 'History',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.account_balance_wallet_outlined),
+            label: 'Billing',
           ),
           NavigationDestination(
             icon: Icon(Icons.print_rounded),

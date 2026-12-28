@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../auth/domain/operator_session.dart';
 import '../../auth/presentation/auth_controller.dart';
@@ -121,12 +120,8 @@ class _HomeCreateScreenState extends ConsumerState<HomeCreateScreen> {
                       ),
                     ),
                     TextButton(
-                      onPressed: () {
-                        final uri = Uri.tryParse(credits.topupUrl);
-                        if (uri != null) {
-                          launchUrl(uri, mode: LaunchMode.externalApplication);
-                        }
-                      },
+                      onPressed: () =>
+                          GoRouter.maybeOf(context)?.go('/billing'),
                       child: const Text('Top Up'),
                     ),
                   ],
