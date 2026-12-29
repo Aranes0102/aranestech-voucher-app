@@ -632,3 +632,116 @@ test('redeem records redeemedRouterKey and redeemedRouterName when portal key is
   assert.equal(stored.redeemedRouterKey, 'rA');
   assert.equal(stored.redeemedRouterName, 'MainA');
 });
+
+test('shop wifi_time voucher: create, idempotent, redeem on portal & suki without wallet credit, void, rollback on router error', async () => {
+  const dbStore = createMockDbStore();
+  const app = createMockApp();
+  const grantedCalls = [];
+  let failRouter = false;
+
+  const hooks = registerVoucherWalletRoutes(app, {
+    dbStore,
+    loadUsers: () => [{ username: 'suki1', role: 'suki', status: 'active' }],
+    saveUsers: () => {},
+    isVpnUser: () => false,
+    vpnRoutersOf: () => [],
+    vpnAktibo: () => false,
+    vpnBuod: () => ({ aktibo: false, kredito: 0, arawNatitira: 0, mungkahiPiso: 300 }),
+    requireMobileOperator: (_req, res) => res.status(401).json({ success: false }),
+    requireSuki: (req, res, next) => (req.sukiUser ? next() : res.status(401).json({ success: false })),
+    requireSuperAdmin: (_req, res) => res.status(403).json({ success: false }),
+    shopAuth: (req) => !!(req.body && req.body._shopOk),
+    routerKeyForWebhookKey: (k) => (k === 'wkA' ? 'rA' : (k === 'wkB' ? 'rB' : null)),
+    savedRouterLabel: (rk) => (rk === 'rA' ? 'CafeWiFi' : rk),
+    hsDeviceOnRouter: async () => ({ known: true, present: true }),
+    hsGrantTime: async (rk, mac, minutes, ref) => {
+      if (failRouter) return { ok: false, error: 'Router offline' };
+      grantedCalls.push({ rk, mac, minutes, ref });
+      return { ok: true, code: mac, seconds: minutes * 60, reconnected: true };
+    },
+    getSukiDeviceMac: (u) => (u === 'suki1' ? 'AA:BB:CC:DD:EE:11' : null),
+  });
+
+  // Unauthorized rejected
+  const unauth = await app.invoke('POST', '/api/hotspot/shop-voucher', {
+    body: { key: 'wkA', minutes: 60, ref: 'shop-order-1' },
+  });
+  assert.equal(unauth.status, 401);
+
+  // Over max cap rejected
+  const overCap = await app.invoke('POST', '/api/hotspot/shop-voucher', {
+    body: { _shopOk: true, key: 'wkA', minutes: 240, ref: 'shop-order-1' },
+  });
+  assert.equal(overCap.status, 400);
+
+  // Create + idempotent same ref
+  const c1 = await app.invoke('POST', '/api/hotspot/shop-voucher', {
+    body: { _shopOk: true, key: 'wkA', minutes: 60, ref: 'shop-order-1', orderNumber: 'ORD-1' },
+  });
+  assert.equal(c1.status, 201);
+  assert.match(c1.body.data.code, /^WF-\d{6}$/);
+  assert.equal(c1.body.data.alreadyExists, false);
+
+  const c2 = await app.invoke('POST', '/api/hotspot/shop-voucher', {
+    body: { _shopOk: true, key: 'wkA', minutes: 60, ref: 'shop-order-1', orderNumber: 'ORD-1' },
+  });
+  assert.equal(c2.status, 200);
+  assert.equal(c2.body.data.code, c1.body.data.code);
+  assert.equal(c2.body.data.alreadyExists, true);
+
+  // Wrong router rejected
+  const wrongRouter = await app.invoke('POST', '/api/hotspot/voucher/redeem', {
+    body: { code: c1.body.data.code, key: 'wkB', mac: 'AA:BB:CC:DD:EE:01' },
+  });
+  assert.equal(wrongRouter.status, 400);
+
+  // Router offline rolls voucher back to active
+  failRouter = true;
+  const offline = await app.invoke('POST', '/api/hotspot/voucher/redeem', {
+    body: { code: c1.body.data.code, key: 'wkA', mac: 'AA:BB:CC:DD:EE:01' },
+  });
+  assert.equal(offline.status, 502);
+  assert.equal(dbStore.loadJSON('vouchers', {})[c1.body.data.code].status, 'active');
+
+  // Portal redeem succeeds & grants time directly
+  failRouter = false;
+  const okPortal = await app.invoke('POST', '/api/hotspot/voucher/redeem', {
+    body: { code: c1.body.data.code, key: 'wkA', mac: 'AA:BB:CC:DD:EE:01' },
+  });
+  assert.equal(okPortal.status, 200);
+  assert.equal(okPortal.body.data.minutes, 60);
+  assert.equal(grantedCalls.length, 1);
+  assert.equal(grantedCalls[0].mac, 'AA:BB:CC:DD:EE:01');
+
+  // Second redeem returns 409
+  const dup = await app.invoke('POST', '/api/hotspot/voucher/redeem', {
+    body: { code: c1.body.data.code, key: 'wkA', mac: 'AA:BB:CC:DD:EE:02' },
+  });
+  assert.equal(dup.status, 409);
+
+  // Suki Dashboard redeem grants time directly with ZERO Wallet credit
+  const cSuki = await app.invoke('POST', '/api/hotspot/shop-voucher', {
+    body: { _shopOk: true, key: 'wkA', minutes: 30, ref: 'shop-order-2', orderNumber: 'ORD-2' },
+  });
+  const okSuki = await app.invoke('POST', '/api/suki/voucher/redeem', {
+    suki: { username: 'suki1' },
+    body: { code: cSuki.body.data.code },
+  });
+  assert.equal(okSuki.status, 200);
+  assert.equal(okSuki.body.data.kind, 'wifi_time');
+  assert.equal(okSuki.body.data.minutes, 30);
+  assert.equal(grantedCalls.length, 2);
+  assert.equal(grantedCalls[1].mac, 'AA:BB:CC:DD:EE:11');
+  assert.equal(hooks.getTotalVoucherBalance('suki1'), 0);
+
+  // Void cancels unused active voucher
+  const cVoid = await app.invoke('POST', '/api/hotspot/shop-voucher', {
+    body: { _shopOk: true, key: 'wkA', minutes: 45, ref: 'shop-order-3', orderNumber: 'ORD-3' },
+  });
+  const vRes = await app.invoke('POST', '/api/hotspot/shop-voucher/void', {
+    body: { _shopOk: true, code: cVoid.body.data.code },
+  });
+  assert.equal(vRes.status, 200);
+  assert.equal(vRes.body.data.voided, true);
+  assert.equal(dbStore.loadJSON('vouchers', {})[cVoid.body.data.code].status, 'voided');
+});
