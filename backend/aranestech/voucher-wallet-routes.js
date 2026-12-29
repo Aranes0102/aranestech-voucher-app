@@ -93,6 +93,16 @@ function registerVoucherWalletRoutes(app, deps) {
     getSukiUser = (req) => req.sukiUser || null,
     resolvePortalOwner = () => null,
     resolvePortalRouter = () => null,
+    shopAuth = null,
+    routerKeyForWebhookKey = null,
+    savedRouterLabel = (rk) => rk,
+    hsDeviceOnRouter = null,
+    hsGrantTime = null,
+    isValidMac = (m) => /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(String(m || '').trim()),
+    normMac = (m) => String(m || '').trim().toUpperCase(),
+    getSukiDeviceMac = () => null,
+    shopVoucherMaxMinutes = 180,
+    shopVoucherExpiryDays = 7,
   } = deps;
 
   let voucherQueue = Promise.resolve();
@@ -777,6 +787,90 @@ function registerVoucherWalletRoutes(app, deps) {
         return { status: 400, body: { success: false, error: 'Expired na ang voucher code na ito.' } };
       }
 
+      if (voucher.kind === 'wifi_time') {
+        if (typeof hsGrantTime !== 'function') {
+          return { status: 503, body: { success: false, error: 'Hindi available ang Wi-Fi Add Time ngayon.' } };
+        }
+        const rawMac = req.body && req.body.mac;
+        const targetMac = (rawMac && isValidMac(rawMac))
+          ? normMac(rawMac)
+          : (getSukiDeviceMac ? getSukiDeviceMac(suki.username) : null);
+        if (!targetMac || !isValidMac(targetMac)) {
+          return {
+            status: 400,
+            body: {
+              success: false,
+              error: 'Ikonekta muna ang device mo sa PisoWiFi o buksan mula sa Wi-Fi portal para ma-add time ang voucher na ito.',
+            },
+          };
+        }
+        const rk = voucher.routerKey;
+        const rl = voucher.routerLabel || savedRouterLabel(rk) || rk;
+        if (typeof hsDeviceOnRouter === 'function') {
+          const where = await hsDeviceOnRouter(rk, targetMac);
+          if (where && where.known && !where.present) {
+            return {
+              status: 400,
+              body: {
+                success: false,
+                error: 'Hindi makita ang device mo sa Wi-Fi router na "' + rl + '". Siguraduhing nakakonekta ka sa tamang Wi-Fi.',
+              },
+            };
+          }
+        }
+
+        const prevStatus = voucher.status;
+        voucher.status = 'redeemed';
+        voucher.redeemedBy = suki.username;
+        voucher.redeemedMac = targetMac;
+        voucher.redeemedAt = new Date().toISOString();
+        voucher.redeemedRouterKey = rk;
+        voucher.redeemedRouterName = rl;
+        vouchersMap[code] = voucher;
+        dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+
+        let g;
+        try {
+          g = await hsGrantTime(rk, targetMac, voucher.minutes, 'wfv-' + voucher.code, 'wifi-voucher');
+        } catch (e) {
+          g = { ok: false, error: (e && e.message) || 'Hindi maabot ang router.' };
+        }
+
+        if (!g || g.ok === false) {
+          voucher.status = prevStatus;
+          voucher.redeemedBy = null;
+          voucher.redeemedMac = null;
+          voucher.redeemedAt = null;
+          delete voucher.redeemedRouterKey;
+          delete voucher.redeemedRouterName;
+          vouchersMap[code] = voucher;
+          dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+          return {
+            status: 502,
+            body: { success: false, error: (g && g.error) || 'Hindi maabot ang Wi-Fi router. Subukan ulit.' },
+          };
+        }
+
+        redeemFailures.delete(suki.username);
+        return {
+          status: 200,
+          body: {
+            success: true,
+            error: '',
+            data: {
+              kind: 'wifi_time',
+              code: voucher.code,
+              minutes: voucher.minutes,
+              routerLabel: rl,
+              mac: targetMac,
+              voucher: g.code || targetMac,
+              totalSeconds: g.seconds || 0,
+              reconnected: !!g.reconnected,
+            },
+          },
+        };
+      }
+
       const addedSentimo = Math.round(Number(voucher.amountPiso) * 100);
       const prevStatus = voucher.status;
       const portalKey = String((req.body && req.body.key) || '').trim();
@@ -869,6 +963,275 @@ function registerVoucherWalletRoutes(app, deps) {
         }
       : null;
     res.json({ success: true, error: '', data: { balances, txns, currentRouter } });
+  });
+
+  // ---- SHOP ORDER WI-FI TIME VOUCHERS (WF-XXXXXX) ----
+  app.post('/api/hotspot/shop-voucher', async (req, res) => {
+    if (typeof shopAuth !== 'function' || !shopAuth(req)) {
+      return res.status(401).json({ success: false, error: 'Hindi kilalang tindahan.' });
+    }
+    const b = req.body || {};
+    const key = String(b.key || '').trim();
+    const routerKey = (key && typeof routerKeyForWebhookKey === 'function')
+      ? routerKeyForWebhookKey(key)
+      : null;
+    if (!routerKey) {
+      return res.status(401).json({ success: false, error: 'Walang router na may ganitong webhook key.' });
+    }
+    const minutes = Math.round(Number(b.minutes) || 0);
+    if (!(minutes >= 1 && minutes <= shopVoucherMaxMinutes)) {
+      return res.status(400).json({
+        success: false,
+        error: `Ang Wi-Fi voucher minutes ay dapat 1 hanggang ${shopVoucherMaxMinutes} min lang.`,
+      });
+    }
+    const ref = String(b.ref || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
+    if (!ref) {
+      return res.status(400).json({ success: false, error: 'Walang sanggunian (ref) ang order.' });
+    }
+    const orderNumber = String(b.orderNumber || '').trim().slice(0, 40);
+    const storeName = String(b.storeName || '').trim().slice(0, 80);
+    const routerLabel = savedRouterLabel(routerKey) || routerKey;
+
+    const result = await withVoucherLock(async () => {
+      await dbStore.refreshKey(VOUCHERS_KEY);
+      const vouchersMap = dbStore.loadJSON(VOUCHERS_KEY, {}) || {};
+
+      // Idempotency: return existing active/redeemed wifi_time voucher for the same order ref.
+      for (const existing of Object.values(vouchersMap)) {
+        if (
+          existing &&
+          existing.kind === 'wifi_time' &&
+          existing.shopRef === ref &&
+          existing.routerKey === routerKey &&
+          existing.status !== 'voided'
+        ) {
+          return {
+            status: 200,
+            body: {
+              success: true,
+              error: '',
+              data: {
+                code: existing.code,
+                minutes: existing.minutes,
+                routerKey: existing.routerKey,
+                routerLabel: existing.routerLabel || routerLabel,
+                expiresAt: existing.expiresAt,
+                status: effectiveStatus(existing),
+                alreadyExists: true,
+              },
+            },
+          };
+        }
+      }
+
+      const code = generateVoucherCode(vouchersMap, 'WF');
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + shopVoucherExpiryDays * 86400000).toISOString();
+      const voucher = {
+        id: 'wfv_' + crypto.randomBytes(6).toString('hex'),
+        code,
+        kind: 'wifi_time',
+        minutes,
+        amountPiso: 0,
+        routerKey,
+        routerLabel,
+        ownerUsername: 'shop',
+        shopRef: ref,
+        orderNumber,
+        storeName,
+        status: 'active',
+        createdAt: now.toISOString(),
+        expiresAt,
+        redeemedBy: null,
+        redeemedMac: null,
+        redeemedAt: null,
+      };
+      vouchersMap[code] = voucher;
+      dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+
+      return {
+        status: 201,
+        body: {
+          success: true,
+          error: '',
+          data: {
+            code: voucher.code,
+            minutes: voucher.minutes,
+            routerKey: voucher.routerKey,
+            routerLabel: voucher.routerLabel,
+            expiresAt: voucher.expiresAt,
+            status: 'active',
+            alreadyExists: false,
+          },
+        },
+      };
+    });
+
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/hotspot/shop-voucher/void', async (req, res) => {
+    if (typeof shopAuth !== 'function' || !shopAuth(req)) {
+      return res.status(401).json({ success: false, error: 'Hindi kilalang tindahan.' });
+    }
+    const b = req.body || {};
+    const code = normalizeCode(b.code);
+    const ref = String(b.ref || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
+    if (!code && !ref) {
+      return res.status(400).json({ success: false, error: 'Kailangan ng voucher code o ref.' });
+    }
+
+    const result = await withVoucherLock(async () => {
+      await dbStore.refreshKey(VOUCHERS_KEY);
+      const vouchersMap = dbStore.loadJSON(VOUCHERS_KEY, {}) || {};
+      let target = code ? vouchersMap[code] : null;
+      if (!target && ref) {
+        target = Object.values(vouchersMap).find(
+          (v) => v && v.kind === 'wifi_time' && v.shopRef === ref
+        ) || null;
+      }
+      if (!target || target.kind !== 'wifi_time' || target.status !== 'active') {
+        return {
+          status: 200,
+          body: { success: true, error: '', data: { voided: false, code: target ? target.code : (code || null) } },
+        };
+      }
+      target.status = 'voided';
+      target.voidedAt = new Date().toISOString();
+      vouchersMap[target.code] = target;
+      dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+      return {
+        status: 200,
+        body: { success: true, error: '', data: { voided: true, code: target.code } },
+      };
+    });
+
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/hotspot/voucher/redeem', async (req, res) => {
+    const b = req.body || {};
+    const code = normalizeCode(b.code);
+    const key = String(b.key || '').trim();
+    const rawMac = String(b.mac || '').trim();
+
+    if (!code) {
+      return res.status(400).json({ success: false, error: 'Enter your Wi-Fi voucher code.' });
+    }
+    const routerKey = (key && typeof routerKeyForWebhookKey === 'function')
+      ? routerKeyForWebhookKey(key)
+      : null;
+    if (!routerKey) {
+      return res.status(400).json({ success: false, error: 'Invalid Wi-Fi portal link.' });
+    }
+    if (!isValidMac(rawMac)) {
+      return res.status(400).json({ success: false, error: 'Cannot identify your device. Please open from the Wi-Fi login screen.' });
+    }
+    const mac = normMac(rawMac);
+    const rateKey = 'portal:' + mac;
+    if (pruneRedeemFailures(rateKey, Date.now()).length >= redeemMaxFails) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many invalid voucher attempts. Please try again in 10 minutes.',
+      });
+    }
+    if (typeof hsGrantTime !== 'function') {
+      return res.status(503).json({ success: false, error: 'Wi-Fi voucher redemption is temporarily unavailable.' });
+    }
+
+    const routerLabel = savedRouterLabel(routerKey) || routerKey;
+
+    const result = await withVoucherLock(async () => {
+      await dbStore.refreshKey(VOUCHERS_KEY);
+      const vouchersMap = dbStore.loadJSON(VOUCHERS_KEY, {}) || {};
+      const voucher = vouchersMap[code];
+      if (!voucher) {
+        recordRedeemFailure(rateKey, Date.now());
+        return { status: 404, body: { success: false, error: 'Invalid voucher code.' } };
+      }
+      if (voucher.kind !== 'wifi_time') {
+        return {
+          status: 400,
+          body: { success: false, error: 'This is a Wallet voucher. Please redeem it in the Suki Dashboard.' },
+        };
+      }
+      if (voucher.status === 'redeemed') {
+        return { status: 409, body: { success: false, error: 'This voucher code has already been used.' } };
+      }
+      if (voucher.status === 'voided') {
+        return { status: 409, body: { success: false, error: 'This voucher code has been cancelled.' } };
+      }
+      if (isExpiredVoucher(voucher)) {
+        return { status: 400, body: { success: false, error: 'This voucher code has expired.' } };
+      }
+      if (voucher.routerKey !== routerKey) {
+        return { status: 400, body: { success: false, error: 'This voucher is for a different PisoWiFi router.' } };
+      }
+
+      if (typeof hsDeviceOnRouter === 'function') {
+        const where = await hsDeviceOnRouter(routerKey, mac);
+        if (where && where.known && !where.present) {
+          return {
+            status: 400,
+            body: { success: false, error: 'Device not found on "' + routerLabel + '". Make sure you are connected to the store Wi-Fi.' },
+          };
+        }
+      }
+
+      const prevStatus = voucher.status;
+      voucher.status = 'redeemed';
+      voucher.redeemedBy = rateKey;
+      voucher.redeemedMac = mac;
+      voucher.redeemedAt = new Date().toISOString();
+      voucher.redeemedRouterKey = routerKey;
+      voucher.redeemedRouterName = routerLabel;
+      vouchersMap[code] = voucher;
+      dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+
+      let g;
+      try {
+        g = await hsGrantTime(routerKey, mac, voucher.minutes, 'wfv-' + voucher.code, 'wifi-voucher');
+      } catch (e) {
+        g = { ok: false, error: (e && e.message) || 'Router unreachable.' };
+      }
+
+      if (!g || g.ok === false) {
+        voucher.status = prevStatus;
+        voucher.redeemedBy = null;
+        voucher.redeemedMac = null;
+        voucher.redeemedAt = null;
+        delete voucher.redeemedRouterKey;
+        delete voucher.redeemedRouterName;
+        vouchersMap[code] = voucher;
+        dbStore.saveJSON(VOUCHERS_KEY, vouchersMap);
+        return {
+          status: 502,
+          body: { success: false, error: (g && g.error) || 'Could not reach the Wi-Fi router. Please try again.' },
+        };
+      }
+
+      redeemFailures.delete(rateKey);
+      return {
+        status: 200,
+        body: {
+          success: true,
+          error: '',
+          data: {
+            kind: 'wifi_time',
+            code: voucher.code,
+            minutes: voucher.minutes,
+            router: routerLabel,
+            totalSeconds: g.seconds || 0,
+            voucher: g.code || mac,
+            mac,
+            reconnected: !!g.reconnected,
+          },
+        },
+      };
+    });
+
+    res.status(result.status).json(result.body);
   });
 
   // ---- SUPER ADMIN ----
