@@ -1,0 +1,79 @@
+name: Shorebird Patch
+
+# Dart lang ang napapatch. Kapag may binago sa android/, plugin o icon,
+# bagong release (bagong APK) ang kailangan.
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Bersyon ng APK na ipa-patch'
+        required: true
+        default: '1.2.0+3'
+        type: string
+      track:
+        description: 'stable = lahat ng gumagamit; staging = pagsubok muna'
+        required: true
+        default: 'staging'
+        type: choice
+        options: [staging, stable]
+
+permissions:
+  contents: read
+
+jobs:
+  patch-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Suriin ang secrets at ang signing key
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          SHOREBIRD_PRIVATE_KEY: ${{ secrets.SHOREBIRD_PRIVATE_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          for s in SHOREBIRD_TOKEN SHOREBIRD_PRIVATE_KEY ANDROID_KEYSTORE_BASE64 ANDROID_KEY_PROPERTIES; do
+            [ -n "${!s}" ] || { echo "::error::Kulang ang secret na $s."; exit 1; }
+          done
+          umask 077
+          K="$RUNNER_TEMP/private.pem"
+          printf '%s\n' "$SHOREBIRD_PRIVATE_KEY" | tr -d '\r' > "$K"
+          # Tinatanggihan ng telepono ang patch na iba ang key sa nasa APK.
+          openssl rsa -in "$K" -pubout | cmp -s - <(tr -d "\r" < shorebird-public.pem) || { echo "::error::Hindi ito ang private key na katugma ng APK."; exit 1; }
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > android/release.jks
+          printf '%s\n' "$ANDROID_KEY_PROPERTIES" | tr -d '\r' | sed 's|^ *storeFile *=.*|storeFile=release.jks|' > android/key.properties
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: Test
+        run: |
+          F="$(shorebird flutter path | tail -n 1 | tr -d '\r')/bin/flutter"
+          "$F" pub get
+          "$F" analyze
+          "$F" test
+
+      - name: Ipadala ang patch
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          TRACK: ${{ inputs.track }}
+        run: |
+          shorebird patch android \
+            --release-version="$RELEASE_VERSION" \
+            --track="$TRACK" \
+            --public-key-path="shorebird-public.pem" \
+            --private-key-path="$RUNNER_TEMP/private.pem" \
+            -- --dart-define=GOOGLE_SERVER_CLIENT_ID=715589353691-q927iev8noaitmd1gninb6q0gcaqcuaf.apps.googleusercontent.com
+
+      - name: Burahin ang mga key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/*.pem android/release.jks android/key.properties

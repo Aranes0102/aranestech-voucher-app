@@ -1,0 +1,79 @@
+name: Shorebird Release
+
+# Gumagawa ng bagong APK mula sa bersyon sa pubspec.yaml. Hindi nito
+# pinapalitan ang APK sa website; nasa Artifacts ng run ang resulta.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Sertipiko ng live na 1.1.0+2; hihinto kapag ibang keystore ang nagamit.
+      CERT_SHA256: 0fa86930ff9771577f681b1625164d36d619de636e3ff4e33ab48147f9192927
+      # Hindi sikreto: nasa loob ito ng bawat APK. Kapag wala, hindi gagana ang Google login.
+      GOOGLE_SERVER_CLIENT_ID: 715589353691-q927iev8noaitmd1gninb6q0gcaqcuaf.apps.googleusercontent.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Suriin ang secrets at ihanda ang signing
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          for s in SHOREBIRD_TOKEN ANDROID_KEYSTORE_BASE64 ANDROID_KEY_PROPERTIES; do
+            [ -n "${!s}" ] || { echo "::error::Kulang ang secret na $s."; exit 1; }
+          done
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > android/release.jks
+          printf '%s\n' "$ANDROID_KEY_PROPERTIES" | tr -d '\r' | sed 's|^ *storeFile *=.*|storeFile=release.jks|' > android/key.properties
+          PW="$(sed -n 's/^ *storePassword *= *//p' android/key.properties)"
+          export PW
+          ALIAS="$(sed -n 's/^ *keyAlias *= *//p' android/key.properties)"
+          SHA="$(keytool -exportcert -keystore android/release.jks -storepass:env PW -alias "$ALIAS" | sha256sum | cut -d' ' -f1)"
+          [ "$SHA" = "$CERT_SHA256" ] || { echo "::error::Hindi tugma ang keystore."; exit 1; }
+
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: Test
+        run: |
+          F="$(shorebird flutter path | tail -n 1 | tr -d '\r')/bin/flutter"
+          "$F" pub get
+          "$F" analyze
+          "$F" test
+
+      - name: Gawin ang APK
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: shorebird release android --artifact apk --public-key-path=shorebird-public.pem -- --dart-define=GOOGLE_SERVER_CLIENT_ID="$GOOGLE_SERVER_CLIENT_ID"
+
+      - name: Suriin ang pirma ng APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          TOOL="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$TOOL" verify --print-certs "$APK" | tee certs.txt
+          grep -q "$CERT_SHA256" certs.txt
+          unzip -p "$APK" assets/flutter_assets/shorebird.yaml | grep -q '^patch_public_key:'
+          sha256sum "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aranestech-voucher
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+      - name: Burahin ang mga key
+        if: always()
+        run: rm -f android/release.jks android/key.properties
