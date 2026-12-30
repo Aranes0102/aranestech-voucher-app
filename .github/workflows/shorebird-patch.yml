@@ -56,7 +56,7 @@ jobs:
 
       - name: Test
         run: |
-          shorebird flutter precache --android
+          shorebird flutter precache
           F="$(shorebird flutter path | tail -n 1 | tr -d '\r')/bin/flutter"
           "$F" pub get
           "$F" analyze
